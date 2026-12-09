@@ -2,6 +2,7 @@ import { ArrowUp, Check, ChevronDown, Copy, FolderOpen, GitBranch, LoaderCircle,
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AGENTS, AGENT_NAME, AGENT_SHORT, api, onPhone, type AgentId, type AppState, type Chat, type Mode, type Project, type Session } from "./api";
 import { openChat, useChats, type Sheet as SheetName } from "./Sidebar";
+import { scene, type Tod } from "./scene";
 import { useSlash } from "./SlashMenu";
 import { AgentDot, ago, Button, cx, Led, ModeSwitch, Sheet, shortPath } from "./ui";
 
@@ -32,10 +33,41 @@ export function CopyLine({ text }: { text: string }) {
   );
 }
 
-const greeting = () => {
-  const h = new Date().getHours();
-  return h < 5 ? "Working late." : h < 12 ? "Good morning." : h < 18 ? "Good afternoon." : "Good evening.";
-};
+const GREETING: Record<Tod, string> = { morning: "Good morning.", afternoon: "Good afternoon.", evening: "Good evening.", night: "The lanterns are lit." };
+const HOURS: { label: string; v: number | "live" }[] = [{ label: "Now", v: "live" }, { label: "Morning", v: 0 }, { label: "Afternoon", v: 1 }, { label: "Evening", v: 2 }, { label: "Night", v: 3 }];
+
+// The painting follows the clock; this lets you hold it at another hour (on wide screens, where it is seen).
+function HourDial() {
+  const [now, setNow] = useState(scene.get());
+  useEffect(() => scene.subscribe(setNow), []);
+  return (
+    <div role="radiogroup" aria-label="Time of day" className="fixed top-4 right-5 z-10 hidden items-center gap-0.5 rounded-full border border-white/10 bg-black/30 p-1 backdrop-blur-md lg:flex">
+      {HOURS.map((h) => {
+        const on = h.v === "live" ? now.live : !now.live && Math.round(now.hour) === h.v;
+        return (
+          <button key={h.label} type="button" role="radio" aria-checked={on} onClick={() => scene.setHour(h.v)} className={cx("min-h-7 rounded-full px-2.5 font-mono text-[10.5px] tracking-[0.14em] uppercase transition-colors", on ? "bg-white/[0.14] text-silk" : "text-silk-3 hover:text-silk")}>
+            {h.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+// The greeting writes itself in, word by word, and again whenever the hour changes.
+function Greeting() {
+  const [tod, setTod] = useState(scene.get().tod);
+  useEffect(() => scene.subscribe((s) => setTod(s.tod)), []);
+  return (
+    <p key={tod} className="text-[14px] text-dawn/90">
+      {GREETING[tod].split(" ").map((w, i) => (
+        <span key={i} className="ink-word" style={{ animationDelay: `${i * 70}ms` }}>
+          {w}{" "}
+        </span>
+      ))}
+    </p>
+  );
+}
 const folder = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 
 // Which project the next chat works in: recent ones, the folder picker (on the computer), or a path.
@@ -132,6 +164,7 @@ export function Launch({ state, onOpen, initialProject, onNav, onSheet }: { stat
   const { chats } = useChats();
   const who = agent ?? firstReady;
   const slash = useSlash(who, prompt, setPrompt);
+  useEffect(() => scene.set({ picked: who, working: null, owner: null }), [who]);
 
   useEffect(() => {
     if (initialProject) void api<Project>("/api/project/inspect", { body: { path: initialProject } }).then(setProject).catch(() => {});
@@ -172,12 +205,13 @@ export function Launch({ state, onOpen, initialProject, onNav, onSheet }: { stat
 
   return (
     <div className="h-dvh overflow-y-auto">
+      <HourDial />
       <div className="flex items-center gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] lg:hidden">
         <Button tone="quiet" size="sm" aria-label="Chats" onClick={onNav} icon={<Menu className="h-4 w-4" />} />
       </div>
       <main className="mx-auto flex min-h-[calc(100dvh-3rem)] w-full max-w-[760px] flex-col justify-center gap-10 px-4 pt-8 pb-16 sm:px-8 lg:min-h-dvh">
         <header className="rise flex flex-col gap-3">
-          <p className="text-[14px] text-dawn/90">{greeting()}</p>
+          <Greeting />
           <h1 className="display text-[clamp(44px,7vw,76px)]">What are we building?</h1>
         </header>
 

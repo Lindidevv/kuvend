@@ -148,3 +148,9 @@ test("a CLI that isn't signed in says where to sign in", () => {
   assert.match(explain("Invalid API key · Please run /login"), /isn't signed in/);
   assert.match(explain("Not logged in"), /isn't signed in/);
 });
+
+test("OpenCode's model list: the free ones first, so the free DeepSeek and Hy4 Flash are easy to pick", async () => {
+  const { opencodeModels } = await import("./agents.js");
+  const out = ["opencode/claude-opus-5-5", "opencode/deepseek-v4.1-flash", "opencode/deepseek-v4.1-flash-free", "opencode/hy4-flash-free", "tokenrouter/x/y:free", "Location plugins did not finish activating", "", "opencode/hy4-flash-free"].join("\n");
+  assert.deepEqual(opencodeModels(out), ["opencode/deepseek-v4.1-flash-free", "opencode/hy4-flash-free", "tokenrouter/x/y:free", "opencode/claude-opus-5-5", "opencode/deepseek-v4.1-flash"]);
+});

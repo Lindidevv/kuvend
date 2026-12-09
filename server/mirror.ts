@@ -108,9 +108,9 @@ function check(p: any): MirrorPackage {
     typeof p.from === "string" &&
     typeof p.project?.name === "string" &&
     typeof p.session?.title === "string" &&
-    (p.session.agent === "claude" || p.session.agent === "codex") &&
+    (p.session.agent === "claude" || p.session.agent === "codex" || p.session.agent === "opencode") &&
     Array.isArray(p.session.turns) &&
-    (p.agentId === null || /^[0-9a-f-]{36}$/i.test(p.agentId)) &&
+    (p.agentId === null || /^[0-9a-f-]{36}$/i.test(p.agentId) || /^ses_[A-Za-z0-9]{6,64}$/.test(p.agentId)) && // OpenCode's are ses_…
     (p.agentFile === null || (typeof p.agentFile?.text === "string" && Number.isInteger(p.agentFile.from) && p.agentFile.from >= 0 && /^[\w.-]+\.jsonl$/.test(p.agentFile.name))) &&
     (p.bundle === null || (p.bundle?.ref === `refs/kuvend/mirror/${p.id}` && /^[0-9a-f]{40}$/.test(p.bundle.sha) && (p.bundle.base === null || /^[0-9a-f]{40}$/.test(p.bundle.base)) && typeof p.bundle.data === "string")) &&
     (p.sha === null || /^[0-9a-f]{40}$/.test(p.sha));

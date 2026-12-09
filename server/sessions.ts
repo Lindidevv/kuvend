@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { runTurn, type AgentEvent, type TurnHandle } from "./agents.js";
-import { briefing } from "./chats.js";
+import { briefing, chatFile } from "./chats.js";
 import * as git from "./git.js";
 import { AGENT_NAME, home, newId, readSession, readSettings, rememberProject, saveSession, type AgentId, type Item, type Mode, type Session, type Turn } from "./store.js";
 
@@ -131,7 +131,7 @@ async function runIn(s: Session, turn: Turn, l: Live, opts: { agent: AgentId; pr
     const brief = s.brief ?? briefing(s.turns.slice(0, -1));
     r = await go(`${brief}
 
-${opts.prompt}`);
+${turn.prompt}`);
   }
   live.delete(s.id);
   if (l.delta.trim()) turn.items.push({ kind: "text", text: l.delta }); // streamed text that never got a final message
@@ -149,6 +149,30 @@ ${opts.prompt}`);
   ended(s.id);
 }
 
+// What an agent hasn't seen of this chat, so switching agents never loses the thread:
+// - it has no chat of its own here (you just switched to it, or it can't resume this copy): all of it;
+// - otherwise: what other agents did since its own last turn (its own chat already holds the rest).
+// A slash command (/compact, /review…) goes to the CLI exactly as typed, so it gets no catch-up, and it
+// doesn't count as the agent having caught up either.
+export function catchUp(s: Session, agent: AgentId): string | null {
+  const prior = s.turns.filter((t) => t.status !== "running");
+  if (!prior.length) return null;
+  let from = 0;
+  if (s.agentSessions[agent]) {
+    prior.forEach((t, i) => {
+      if (t.agent === agent && t.kind === "chat" && !t.prompt.startsWith("/")) from = i + 1;
+    });
+  }
+  const missed = prior.slice(from).filter((t) => t.agent !== agent || !s.agentSessions[agent]);
+  if (!missed.length) return null;
+  const others = [...new Set(missed.map((t) => t.agent).filter((a) => a !== agent))];
+  const intro = s.agentSessions[agent] ? `While you were away, ${others.map((a) => AGENT_NAME[a]).join(" and ")} carried on this chat. Here is what happened since your last reply, oldest first.` : undefined;
+  // The other agents' own full records, for anything the summary leaves out.
+  const records = others.map((a) => ({ a, file: s.agentSessions[a] ? chatFile(a, s.agentSessions[a]!) : null })).filter((r) => r.file);
+  const more = records.length ? `\n\nFor more detail, ${records.map((r) => `${AGENT_NAME[r.a]}'s full record of this chat is in ${r.file}`).join("; ")} (JSON lines, read only).` : "";
+  return `${briefing(missed, 24_000, intro)}${more}`;
+}
+
 export async function send(id: string, input: { prompt: string; agent?: AgentId; mode?: Mode; model?: string; allow?: string[] }) {
   const s = need(id);
   const prompt = input.prompt.trim();
@@ -160,7 +184,8 @@ export async function send(id: string, input: { prompt: string; agent?: AgentId;
   if (input.mode) s.mode = input.mode;
   if (input.model !== undefined) s.model = input.model.trim() || undefined;
   const turn: Turn = { id: newId("t"), kind: "chat", agent: s.agent, mode: s.mode, prompt: prompt.slice(0, 50_000), status: "running", startedAt: new Date().toISOString(), items: [] };
-  void runIn(s, turn, l, { agent: s.agent, prompt: turn.prompt, mode: s.mode, resume: s.agentSessions[s.agent], allow: input.allow?.slice(0, 20), ownSession: true }).catch((e) => {
+  const brief = turn.prompt.startsWith("/") ? null : catchUp(s, s.agent);
+  void runIn(s, turn, l, { agent: s.agent, prompt: brief ? `${brief}\n\n${turn.prompt}` : turn.prompt, mode: s.mode, resume: s.agentSessions[s.agent], allow: input.allow?.slice(0, 20), ownSession: true }).catch((e) => {
     live.delete(id);
     turn.status = "failed";
     turn.items.push({ kind: "error", text: e instanceof Error ? e.message : String(e) });
@@ -168,6 +193,16 @@ export async function send(id: string, input: { prompt: string; agent?: AgentId;
     broadcast(id, { type: "turn", turn, ended: true });
   });
   return turn;
+}
+
+// One press: another agent takes the chat over and carries on with the task where the last one stopped.
+export async function handover(id: string, agent: AgentId, mode?: Mode) {
+  const s = need(id);
+  if (s.agent === agent) throw new Error(`This chat is already with ${AGENT_NAME[agent]}.`);
+  const from = [...s.turns].reverse().find((t) => t.kind === "chat")?.agent;
+  if (!from) throw new Error("Nothing to hand over yet: send the first message instead.");
+  const prompt = `Take over from ${AGENT_NAME[from]}. Read the conversation above, then check where the work really stands in the project (the files it changed, git status, anything it said was left to do), and carry on with the task from there. If it's already finished, check that it works and say what, if anything, is left.`;
+  return send(id, { prompt, agent, mode });
 }
 
 export function stop(id: string) {

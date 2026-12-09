@@ -15,8 +15,10 @@ process.env.CODEX_HOME = tmp("kuvend-codex-");
 const fake = path.join(tmp("kuvend-fake-"), "agent.mjs");
 fs.writeFileSync(
   fake,
-  `const agent = process.argv[2];
+  `import fs from "node:fs";
+const agent = process.argv[2];
 let input = ""; process.stdin.on("data", (d) => (input += d)); process.stdin.on("end", () => setTimeout(() => {
+  if (process.env.KUVEND_FAKE_LOG) fs.appendFileSync(process.env.KUVEND_FAKE_LOG, JSON.stringify({ agent, input }) + "\\n");
   if (agent === "claude") {
     console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "fake-claude" }));
     console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "ok: " + input.slice(0, 40) }] } }));
@@ -244,4 +246,61 @@ test("a home folder or a whole drive is never treated as a project, even with a 
     restoreEnv(saved);
   }
   assert.equal(await git.isRepo(path.parse(fakeHome).root), false);
+});
+
+// What each fake agent was sent, in order, for the tests below.
+const fakeLog = path.join(tmp("kuvend-fake-log-"), "log.jsonl");
+const sent = (): { agent: string; input: string }[] => (fs.existsSync(fakeLog) ? fs.readFileSync(fakeLog, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+const settle = async (id: string) => {
+  for (let waited = 0; sessions.isRunning(id) && waited < 15_000; waited += 100) await new Promise((r) => setTimeout(r, 100));
+};
+
+test("switching agents mid-chat: the new one reads the whole chat first, and later only what it missed", async () => {
+  process.env.KUVEND_FAKE_LOG = fakeLog;
+  try {
+    const s = await sessions.createSession({ project: project(), agent: "claude", mode: "edit" });
+    await sessions.send(s.id, { prompt: "Add a shop page" });
+    await settle(s.id);
+    assert.ok(!sent().at(-1)!.input.includes("<conversation>"), "the first turn of a chat needs no history");
+
+    await sessions.send(s.id, { prompt: "Now add tests", agent: "codex" });
+    await settle(s.id);
+    const toCodex = sent().at(-1)!;
+    assert.equal(toCodex.agent, "codex");
+    assert.match(toCodex.input, /<conversation>[\s\S]*Add a shop page[\s\S]*ok: Add a shop page[\s\S]*<\/conversation>[\s\S]*Now add tests$/, "Codex gets Claude's whole chat, then the new message");
+
+    await sessions.send(s.id, { prompt: "One more", agent: "codex" });
+    await settle(s.id);
+    assert.equal(sent().at(-1)!.input, "One more", "Codex resumes its own chat: nothing to catch up on");
+
+    await sessions.send(s.id, { prompt: "Check it", agent: "claude" });
+    await settle(s.id);
+    const back = sent().at(-1)!.input;
+    assert.match(back, /Now add tests[\s\S]*One more[\s\S]*Check it$/, "back on Claude: what Codex did while it was away");
+    assert.ok(!back.includes("User: Add a shop page"), "not what Claude already knows from its own chat");
+    assert.equal(readSession(s.id)!.turns.length, 4);
+  } finally {
+    delete process.env.KUVEND_FAKE_LOG;
+  }
+});
+
+test("handing a chat to another agent: one press, and it carries on from the chat so far", async () => {
+  process.env.KUVEND_FAKE_LOG = fakeLog;
+  try {
+    const s = await sessions.createSession({ project: project(), agent: "claude", mode: "edit" });
+    await sessions.send(s.id, { prompt: "Build the checkout" });
+    await settle(s.id);
+    const turn = await sessions.handover(s.id, "codex");
+    assert.equal(turn.agent, "codex");
+    assert.match(turn.prompt, /Claude Code/, "the chat shows who it was taken over from");
+    await settle(s.id);
+    const input = sent().at(-1)!.input;
+    assert.match(input, /<conversation>[\s\S]*Build the checkout[\s\S]*<\/conversation>/);
+    assert.match(input, /carry on/i, "it's told to continue the task, not just read it");
+    const after = readSession(s.id)!;
+    assert.equal(after.agent, "codex", "the chat now continues with Codex");
+    await assert.rejects(sessions.handover(s.id, "codex"), /already/, "handing to the agent it's on is refused");
+  } finally {
+    delete process.env.KUVEND_FAKE_LOG;
+  }
 });

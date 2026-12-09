@@ -2,6 +2,7 @@ import { ArrowUp, GitBranch, LoaderCircle, Menu, MoreHorizontal, Save, Server, S
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { AGENTS, AGENT_NAME, AGENT_SHORT, api, onPhone, type AgentId, type AppState, type FileChange, type Mode, type Peer } from "./api";
 import { ContextWatch } from "./ContextWatch";
+import { scene } from "./scene";
 import { useSlash } from "./SlashMenu";
 import { Monitor, type Tab } from "./Monitor";
 import { SendToServer } from "./Phone";
@@ -9,6 +10,8 @@ import type { Sheet as SheetName } from "./Sidebar";
 import { Take } from "./Take";
 import { AgentDot, Button, cx, ModeSwitch, shortPath } from "./ui";
 import { useSession } from "./useSession";
+
+const FREE = /[-:]free$/i; // OpenCode's free models
 
 const QUICK = [
   { label: "Explain what you changed", prompt: "Explain what you just changed in plain words, as if I'm new to coding. Which files, what each change does, and how I can check it works." },
@@ -68,6 +71,9 @@ export function Workspace({ id, remote, state, onHome, refreshState, onNav, onRu
   const running = !!data?.running;
   const turns = session?.turns ?? [];
   useEffect(() => onRunning(running), [running, onRunning]);
+  // the wall behind the chat: the chosen lantern glows, the working one burns
+  const owner = session?.agent ?? null;
+  useEffect(() => scene.set({ picked: agent, working: running ? owner : null, owner }), [agent, running, owner]);
 
   useEffect(() => {
     if (session) {
@@ -336,6 +342,18 @@ export function Workspace({ id, remote, state, onHome, refreshState, onNav, onRu
           }}
         >
           <div className="pointer-events-auto mx-auto flex max-w-[780px] flex-col gap-2.5">
+            {/* Another agent picked: one press hands the chat over, and it carries on where this one stopped. */}
+            {!running && agent !== session.agent && turns.some((t) => t.kind === "chat") && (
+              <div className="glass-quiet flex items-center gap-3 rounded-[18px] py-2 pr-2 pl-4">
+                <AgentDot agent={agent} />
+                <p className="min-w-0 flex-1 text-[13px] leading-snug text-silk-2">
+                  {AGENT_NAME[agent]} reads this whole chat and carries on with the task.
+                </p>
+                <Button size="sm" tone="primary" disabled={!!busy} onClick={() => void act("handover", async () => { if (session) scene.spark(session.agent, agent); await api(`/api/sessions/${id}/handover`, { body: { agent, mode } }); void reload(); })} icon={busy === "handover" ? <LoaderCircle className="h-4 w-4 animate-spin" /> : undefined}>
+                  Hand over
+                </Button>
+              </div>
+            )}
             {!running && turns.length > 0 && (
               <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {QUICK.map((q) => (
@@ -396,9 +414,24 @@ export function Workspace({ id, remote, state, onHome, refreshState, onNav, onRu
                 />
                 <datalist id={`models-${agent}`}>
                   {(suggest[agent] ?? []).map((m) => (
-                    <option key={m} value={m} />
+                    <option key={m} value={m} label={FREE.test(m) ? "free" : undefined} />
                   ))}
                 </datalist>
+                {/* On a phone: a plain list to pick from (free models first, marked). */}
+                <select
+                  value={models[agent] ?? ""}
+                  onChange={(e) => saveModel(agent, e.target.value)}
+                  aria-label={`Model for ${AGENT_NAME[agent]}`}
+                  className="min-h-8 max-w-[38vw] min-w-0 truncate rounded-full bg-black/25 px-2.5 font-mono text-[12px] text-silk-2 shadow-[inset_0_0_0_1px_rgb(255_255_255/0.07)] outline-none md:hidden"
+                >
+                  <option value="">default</option>
+                  {[...new Set([...(models[agent] ? [models[agent]!] : []), ...(suggest[agent] ?? [])])].map((m) => (
+                    <option key={m} value={m}>
+                      {m.replace(/^opencode\//, "")}
+                      {FREE.test(m) ? " · free" : ""}
+                    </option>
+                  ))}
+                </select>
                 {running ? (
                   <button type="button" aria-label="Stop" onClick={() => void act("stop", () => api(`/api/sessions/${id}/stop`, { body: {} }))} className="ml-auto grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/[0.1] text-silk shadow-[inset_0_0_0_1px_rgb(255_255_255/0.15)] transition-transform active:scale-95">
                     <Square className="h-3.5 w-3.5 fill-current" />

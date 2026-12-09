@@ -311,7 +311,7 @@ route("POST", "/api/handoff/sent/(s[a-z0-9]+)", async (req, m) => {
 });
 
 // Never send the link code back to the page: it only needs to know whether a link exists.
-route("GET", "/api/settings", async () => ({ models: readSettings().models, council: council.councilLinked(), suggestions: modelSuggestions() }));
+route("GET", "/api/settings", async () => ({ models: readSettings().models, council: council.councilLinked(), suggestions: await modelSuggestions() }));
 
 route("POST", "/api/council/link", async (req) => {
   const b = await body(req);
@@ -431,6 +431,14 @@ route("POST", "/api/sessions/(s[a-z0-9]+)/send", async (req, m) => {
   return sessions.send(m[1], { prompt: str(b.prompt), agent: agentOf(b.agent), mode: modeOf(b.mode), model: typeof b.model === "string" ? str(b.model, 100) : undefined, allow });
 });
 
+// Hand the chat to another agent: it reads the chat so far and carries on with the task.
+route("POST", "/api/sessions/(s[a-z0-9]+)/handover", async (req, m) => {
+  const b = await body(req);
+  const agent = agentOf(b.agent);
+  if (!agent) throw new HttpError(400, "Which agent should take over?");
+  return sessions.handover(m[1], agent, modeOf(b.mode));
+});
+
 route("POST", "/api/sessions/(s[a-z0-9]+)/stop", async (_r, m) => {
   sessions.stop(m[1]);
   return { ok: true };
@@ -502,7 +510,7 @@ route("POST", "/api/sessions/(s[a-z0-9]+)/merge", async (_r, m) => {
 
 // ---------- the server ----------
 
-const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".json": "application/json", ".ico": "image/x-icon", ".webp": "image/webp", ".webmanifest": "application/manifest+json" };
+const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".woff2": "font/woff2", ".json": "application/json", ".ico": "image/x-icon", ".webp": "image/webp", ".webmanifest": "application/manifest+json" };
 
 function serveStatic(res: http.ServerResponse, pathname: string) {
   const rel = decodeURIComponent(pathname).replace(/^\/+/, "");

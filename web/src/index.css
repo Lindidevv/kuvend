@@ -283,7 +283,21 @@
       background-position: -220% 0;
     }
   }
+  /* A word written in ink: it surfaces out of a blur. */
+  .ink-word {
+    display: inline-block;
+    white-space: pre;
+    animation: ink 900ms var(--ease-out) both;
+  }
+  @keyframes ink {
+    from {
+      opacity: 0;
+      filter: blur(8px);
+      transform: translateY(5px);
+    }
+  }
   @media (prefers-reduced-motion: reduce) {
+    .ink-word,
     .take-in,
     .rise,
     .led-pulse,

@@ -141,3 +141,19 @@ test("start with Windows: one small launcher in the Startup folder, and off remo
   assert.equal(fs.existsSync(where), false);
   assert.throws(() => autostart.setAutostart(true, { bin: "C:\\Users\\me\\AppData\\Local\\npm-cache\\_npx\\abc\\node_modules\\kuvend\\bin\\kuvend.mjs", platform: "win32" }), /npm i -g kuvend/);
 });
+
+test("an OpenCode chat is copied too; with no chat file to resume, taking it over briefs OpenCode with the chat", async () => {
+  env(LAPTOP);
+  const { s } = await laptopChat();
+  const rec = store.readSession(s.id)!;
+  rec.agent = "opencode";
+  rec.agentSessions = { opencode: "ses_e23e2d145ffe1I9zObgM14lGrb" };
+  store.saveSession(rec);
+  const built = await mirror.buildMirror(s.id);
+  assert.equal(built.pkg.agentFile, null, "OpenCode keeps its chats in its own database");
+  env(SERVER);
+  const copy = await mirror.applyMirror(JSON.parse(JSON.stringify(built.pkg)));
+  assert.equal(copy.agent, "opencode");
+  assert.deepEqual(copy.agentSessions, {}, "nothing to resume there, so the next turn starts briefed");
+  env(LAPTOP);
+});

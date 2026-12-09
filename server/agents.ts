@@ -308,9 +308,38 @@ export function runTurn(o: TurnOptions): TurnHandle {
   };
 }
 
+// `opencode models` prints one provider/model per line. The free ones (…-free, …:free) come first.
+export function opencodeModels(out: string): string[] {
+  const all = [...new Set(out.split(/\r?\n/).map((l) => l.trim()).filter((l) => /^[\w.-]+\/[\w.~:/-]+$/.test(l)))];
+  const free = (m: string) => /[-:]free$/i.test(m);
+  return [...all.filter(free), ...all.filter((m) => !free(m))];
+}
+
+// OpenCode's own list, asked for at most every ten minutes (it takes a few seconds), from a neutral
+// folder so no project's config gets in the way.
+let opencodeList: { at: number; value: Promise<string[]> } | null = null;
+function listOpencode(): Promise<string[]> {
+  if (!opencodeList || Date.now() - opencodeList.at > 10 * 60_000) {
+    const value = run("opencode", ["models"], { cwd: os.tmpdir(), timeoutMs: 60_000 }).then((r) => (r.ok ? opencodeModels(r.out) : []));
+    const entry = { at: Date.now(), value };
+    opencodeList = entry;
+    void value.then((v) => {
+      if (!v.length && opencodeList === entry) opencodeList = null; // try again next time
+    });
+  }
+  return opencodeList.value;
+}
+
 // Models to suggest in the model box. Codex keeps the list its account can use in models_cache.json;
-// Claude Code takes short aliases.
-export function modelSuggestions(): Record<AgentId, string[]> {
+// Claude Code takes short aliases; OpenCode lists its own, free ones first. A slow OpenCode list is
+// waited for a few seconds at most; the next ask then has it.
+export async function modelSuggestions(): Promise<Record<AgentId, string[]>> {
+  const base = staticSuggestions();
+  const oc = await Promise.race([listOpencode(), new Promise<string[]>((r) => setTimeout(() => r([]), 6000).unref())]);
+  return oc.length ? { ...base, opencode: oc } : base;
+}
+
+function staticSuggestions(): Record<AgentId, string[]> {
   let codex: string[] = [];
   try {
     const file = path.join(process.env.CODEX_HOME ?? path.join(os.homedir(), ".codex"), "models_cache.json");
@@ -320,7 +349,7 @@ export function modelSuggestions(): Record<AgentId, string[]> {
   } catch {
     /* no cache yet: Codex fills it on first run */
   }
-  return { claude: ["opus", "sonnet", "haiku"], codex, opencode: [OPENCODE_MODEL, "opencode/deepseek-v4.1-flash", "opencode/deepseek-v4-pro"] };
+  return { claude: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "opus", "sonnet", "haiku"], codex, opencode: [OPENCODE_MODEL, "opencode/deepseek-v4.1-flash", "opencode/deepseek-v4-pro"] };
 }
 
 // Which agents are installed, their versions, and whether they're signed in here, for the launch screen.
