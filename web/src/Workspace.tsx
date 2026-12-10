@@ -1,4 +1,4 @@
-import { ArrowUp, GitBranch, LoaderCircle, Menu, MoreHorizontal, Save, Server, Smartphone, Square, SquareTerminal, Trash2, X } from "lucide-react";
+import { ArrowUp, GitBranch, LoaderCircle, MoreHorizontal, Save, Server, Smartphone, Square, SquareTerminal, Trash2, X } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { AGENTS, AGENT_NAME, AGENT_SHORT, api, onPhone, type AgentId, type AppState, type FileChange, type Mode, type Peer } from "./api";
 import { ContextWatch } from "./ContextWatch";
@@ -6,7 +6,7 @@ import { scene } from "./scene";
 import { useSlash } from "./SlashMenu";
 import { Monitor, type Tab } from "./Monitor";
 import { SendToServer } from "./Phone";
-import type { Sheet as SheetName } from "./Sidebar";
+import { LedgerButton, type Sheet as SheetName } from "./Sidebar";
 import { Take } from "./Take";
 import { AgentDot, Button, cx, ModeSwitch, shortPath } from "./ui";
 import { useSession } from "./useSession";
@@ -153,10 +153,11 @@ export function Workspace({ id, remote, state, onHome, refreshState, onNav, onRu
   return (
     <div className="relative flex h-dvh min-h-0 flex-col">
       {/* Header: the chat's name and where it works; everything else is one tap away. */}
-      <header className="flex shrink-0 items-center gap-2 px-3 pt-[max(0.6rem,env(safe-area-inset-top))] pb-2 sm:px-5">
-        <Button size="sm" tone="quiet" className="lg:hidden" aria-label="Chats" onClick={onNav} icon={<Menu className="h-4 w-4" />} />
-        <div className="min-w-0 flex-1">
-          <h1 className="truncate text-[15px] font-medium">{session.title}</h1>
+      <div className="shrink-0 px-2 pt-[max(0.5rem,env(safe-area-inset-top))] sm:px-3">
+      <header className="chat-bar glass-quiet mx-auto flex max-w-[1100px] items-center gap-2 rounded-[20px] py-1.5 pr-1.5 pl-1.5">
+        <LedgerButton state={state} onClick={onNav} compact />
+        <div className="min-w-0 flex-1 pl-1">
+          <h1 className="display truncate text-[19px] leading-tight" style={{ viewTransitionName: "chat-title" }}>{session.title}</h1>
           <p className="flex min-w-0 items-center gap-1.5 truncate text-[12px] text-silk-3">
             <AgentDot agent={session.agent} />
             <span className="truncate">{projectName}</span>
@@ -238,6 +239,7 @@ export function Workspace({ id, remote, state, onHome, refreshState, onNav, onRu
           )}
         </div>
       </header>
+      </div>
 
       {/* The conversation: one reading column. */}
       <div ref={lane} className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-8">
@@ -363,7 +365,7 @@ export function Workspace({ id, remote, state, onHome, refreshState, onNav, onRu
                 ))}
               </div>
             )}
-            <div className="glass relative rounded-[24px]">
+            <div className="composer glass relative rounded-[24px]">
               {slash.menu}
               <label htmlFor="talkback" className="sr-only">
                 Message to {AGENT_NAME[agent]}
@@ -385,7 +387,9 @@ export function Workspace({ id, remote, state, onHome, refreshState, onNav, onRu
                 className="block max-h-[40dvh] w-full resize-none bg-transparent px-5 pt-4 pb-1 text-[16px] leading-relaxed outline-none placeholder:text-silk-3"
               />
               <div className="flex items-center gap-2 px-2.5 pb-2.5">
-                <div role="radiogroup" aria-label="Agent" className="inline-flex rounded-full bg-black/25 p-[3px] shadow-[inset_0_0_0_1px_rgb(255_255_255/0.07)]">
+                {/* On a phone the controls scroll sideways; the send button stays put. */}
+                <div className="-my-1 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <div role="radiogroup" aria-label="Agent" className="inline-flex shrink-0 rounded-full bg-black/25 p-[3px] shadow-[inset_0_0_0_1px_rgb(255_255_255/0.07)]">
                   {AGENTS.map((a) => (
                     <button key={a} type="button" role="radio" aria-checked={agent === a} aria-label={AGENT_NAME[a]} disabled={!!state && !installed.includes(a)} onClick={() => setAgent(a)} className={cx("flex min-h-8 items-center gap-1.5 rounded-full px-2.5 text-[12.5px] font-medium transition-colors disabled:opacity-35", agent === a ? "bg-white/[0.12] text-silk" : "text-silk-3 hover:text-silk")}>
                       <AgentDot agent={a} />
@@ -422,7 +426,7 @@ export function Workspace({ id, remote, state, onHome, refreshState, onNav, onRu
                   value={models[agent] ?? ""}
                   onChange={(e) => saveModel(agent, e.target.value)}
                   aria-label={`Model for ${AGENT_NAME[agent]}`}
-                  className="min-h-8 max-w-[38vw] min-w-0 truncate rounded-full bg-black/25 px-2.5 font-mono text-[12px] text-silk-2 shadow-[inset_0_0_0_1px_rgb(255_255_255/0.07)] outline-none md:hidden"
+                  className="min-h-8 max-w-[44vw] shrink-0 truncate rounded-full bg-black/25 px-2.5 font-mono text-[12px] text-silk-2 shadow-[inset_0_0_0_1px_rgb(255_255_255/0.07)] outline-none md:hidden"
                 >
                   <option value="">default</option>
                   {[...new Set([...(models[agent] ? [models[agent]!] : []), ...(suggest[agent] ?? [])])].map((m) => (
@@ -432,6 +436,7 @@ export function Workspace({ id, remote, state, onHome, refreshState, onNav, onRu
                     </option>
                   ))}
                 </select>
+                </div>
                 {running ? (
                   <button type="button" aria-label="Stop" onClick={() => void act("stop", () => api(`/api/sessions/${id}/stop`, { body: {} }))} className="ml-auto grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/[0.1] text-silk shadow-[inset_0_0_0_1px_rgb(255_255_255/0.15)] transition-transform active:scale-95">
                     <Square className="h-3.5 w-3.5 fill-current" />

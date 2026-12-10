@@ -2,7 +2,7 @@ import { AlertTriangle, ChevronRight, Ear, ExternalLink, Gavel, LoaderCircle, Ro
 import { useEffect, useRef, useState } from "react";
 import { AGENT_NAME, MODE_INFO, type Council, type FileChange, type Item, type Turn } from "./api";
 import { renderMarkdown } from "./md";
-import { AgentDot, Button, cx, Led, Meter } from "./ui";
+import { AgentDot, Button, CAP, cx, Led, Meter } from "./ui";
 
 // Paths inside the project are shown relative to it.
 const relative = (detail: string, cwd: string) => {
@@ -172,12 +172,13 @@ export function Take({ turn, cwd, delta, index, last, actions }: { turn: Turn; c
     <article aria-label={`Turn ${index}`} className={cx("take-in flex min-w-0 flex-col gap-4 pb-12", undone && "opacity-55")}>
       {/* What you asked: your side of the conversation. */}
       {!review && (
-        <p className={cx("max-w-[86%] self-end rounded-[22px] rounded-br-[8px] bg-white/[0.075] px-4 py-3 text-[15.5px] leading-relaxed whitespace-pre-wrap shadow-[inset_0_1px_0_rgb(255_255_255/0.06),inset_0_0_0_1px_rgb(255_255_255/0.05)]", undone && "line-through decoration-silk-3")} style={{ overflowWrap: "anywhere" }}>
+        <p className={cx("bubble-in max-w-[86%] self-end rounded-[22px] rounded-br-[8px] bg-white/[0.075] px-4 py-3 text-[15.5px] leading-relaxed whitespace-pre-wrap shadow-[inset_0_1px_0_rgb(255_255_255/0.06),inset_0_0_0_1px_rgb(255_255_255/0.05)]", undone && "line-through decoration-silk-3")} style={{ overflowWrap: "anywhere" }}>
           {turn.prompt.length > 900 ? `${turn.prompt.slice(0, 900)}…` : turn.prompt}
         </p>
       )}
 
-      <div className="flex min-w-0 flex-col gap-3">
+      {/* The reply hangs from a thin thread of its agent's colour, which glows while it works. */}
+      <div className={cx("agent-thread flex min-w-0 flex-col gap-3", running && "is-running")} style={{ "--c": CAP[turn.agent] } as React.CSSProperties}>
         <header className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-silk-3">
           <AgentDot agent={turn.agent} />
           <span className="font-medium text-silk-2">{AGENT_NAME[turn.agent]}</span>

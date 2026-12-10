@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from "react";
 import { AGENT_NAME, MODE_INFO, type AgentId, type Mode } from "./api";
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
@@ -114,6 +114,43 @@ export const shortPath = (p: string) => p.replace(/^([A-Za-z]:)?[\\/](Users|home
 export function AgentDot({ agent, className }: { agent: AgentId; className?: string }) {
   return <span aria-hidden className={cx("inline-block h-[7px] w-[7px] shrink-0 rounded-full", className)} style={{ background: CAP[agent], boxShadow: `0 0 10px -1px ${CAP[agent]}` }} />;
 }
+
+// A project's constellation: a few stars joined by faint lines, worked out from its name, so every chat in
+// the same project carries the same sign. The lines draw themselves in; the stars breathe.
+function seeded(text: string) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return () => {
+    h = (h + 0x6d2b79f5) | 0;
+    let t = Math.imul(h ^ (h >>> 15), 1 | h);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+export const Sigil = memo(function Sigil({ seed, color, size = 40, className }: { seed: string; color: string; size?: number; className?: string }) {
+  const { stars, path } = useMemo(() => {
+    const r = seeded(seed.toLowerCase());
+    const n = 5 + Math.floor(r() * 3);
+    const pts: [number, number][] = [];
+    for (let guard = 0; pts.length < n && guard < 300; guard++) {
+      const p: [number, number] = [7 + r() * 34, 7 + r() * 34];
+      if (pts.every((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) > 9)) pts.push(p);
+    }
+    const cx0 = pts.reduce((a, p) => a + p[0], 0) / pts.length;
+    const cy0 = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+    pts.sort((a, b) => Math.atan2(a[1] - cy0, a[0] - cx0) - Math.atan2(b[1] - cy0, b[0] - cx0));
+    const bright = Math.floor(r() * pts.length);
+    return { stars: pts.map((p, i) => ({ x: p[0], y: p[1], r: i === bright ? 1.9 : 0.85 + r() * 0.6 })), path: `M${pts.map((p) => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(" L")}` };
+  }, [seed]);
+  return (
+    <svg viewBox="0 0 48 48" width={size} height={size} aria-hidden className={cx("sigil shrink-0", className)} style={{ "--c": color } as CSSProperties}>
+      <path d={path} pathLength={1} className="sigil-line" />
+      {stars.map((s, i) => (
+        <circle key={i} cx={s.x} cy={s.y} r={s.r} className="sigil-star" style={{ animationDelay: `${(i * 0.53) % 3}s` }} />
+      ))}
+    </svg>
+  );
+});
 
 // The Kuvend mark: three peaks, the middle one lit.
 export function Mark({ className }: { className?: string }) {

@@ -1,10 +1,11 @@
 import { LoaderCircle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import { api, onPhone, pairFromHash, pairPhone, setRemote, standalone, token, type AppState, type Peer } from "./api";
 import { Backdrop } from "./Backdrop";
 import { Launch, Settings } from "./Launch";
 import { PhonePanel, ServerPanel } from "./Phone";
-import { Sidebar, type Sheet } from "./Sidebar";
+import { Ledger, type Sheet } from "./Sidebar";
 import { Button, cx, Mark } from "./ui";
 import { Workspace } from "./Workspace";
 
@@ -167,12 +168,33 @@ function Main() {
     };
   }, [refresh]);
 
+  // Moving between home and a chat is one continuous motion: the page dissolves into the next, and a chat
+  // card's title flies up into the chat's header (view transitions, where the browser has them).
   const open = (id: string | null) => {
-    location.hash = hashFor(id);
-    setSession(id);
-    setNavOpen(false);
+    const go = () =>
+      flushSync(() => {
+        location.hash = hashFor(id);
+        setSession(id);
+        setNavOpen(false);
+      });
+    const vt = (document as Document & { startViewTransition?: (cb: () => void) => { finished: Promise<void> } }).startViewTransition;
+    if (vt && id !== session && !matchMedia("(prefers-reduced-motion: reduce)").matches) vt.call(document, go).finished.finally(() => document.querySelectorAll<HTMLElement>("[data-vt-title]").forEach((el) => (el.style.viewTransitionName = "")));
+    else go();
     refresh();
   };
+
+  // Ctrl+K / Cmd+K opens the ledger from anywhere.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setNavOpen((o) => !o);
+      }
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, []);
+  const closeNav = useCallback(() => setNavOpen(false), []);
 
   if (error && !state)
     return (
@@ -192,12 +214,8 @@ function Main() {
   const remotePeer = peerId ? (peers.find((p) => p.id === peerId) ?? { id: peerId, name: "your other computer", url: "", addedAt: "", role: "laptop" as const }) : undefined;
 
   return (
-    <div className="grid h-dvh min-h-0 grid-cols-1 lg:grid-cols-[272px_minmax(0,1fr)]">
-      <aside className={cx("glass-quiet min-h-0 lg:m-2 lg:mr-0 lg:rounded-[18px] max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-40 max-lg:w-[88vw] max-lg:max-w-[340px] max-lg:bg-panel/95 max-lg:pt-[env(safe-area-inset-top)] max-lg:transition-transform max-lg:duration-[420ms] max-lg:ease-[var(--ease-spring)]", !navOpen && "max-lg:-translate-x-[105%]")}>
-        <Sidebar state={state} current={session} currentRunning={running} onOpen={(id) => open(id)} onHome={() => open(null)} onSheet={(s) => (setNavOpen(false), setSheet(s))} onClose={navOpen ? () => setNavOpen(false) : undefined} />
-      </aside>
-      {navOpen && <button type="button" aria-label="Close" className="fixed inset-0 z-30 bg-black/55 backdrop-blur-[2px] lg:hidden" onClick={() => setNavOpen(false)} />}
-
+    <div className="h-dvh min-h-0">
+      <Ledger open={navOpen} onClose={closeNav} state={state} current={session} currentRunning={running} onOpen={(id) => open(id)} onHome={() => open(null)} onSheet={(s) => (setNavOpen(false), setSheet(s))} />
       <div className="min-h-0 min-w-0">
         {session ? (
           <Workspace key={session} id={sid!} remote={remotePeer} state={state} onOpen={open} onHome={() => open(null)} refreshState={refresh} onNav={() => setNavOpen(true)} onRunning={setRunning} onSheet={setSheet} />

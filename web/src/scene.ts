@@ -30,13 +30,13 @@ export function clockHour(d = new Date()) {
   return 3;
 }
 
-type Status = { picked: AgentId | null; working: AgentId | null; owner: AgentId | null; dim: boolean };
+type Status = { picked: AgentId | null; working: AgentId | null; owner: AgentId | null; dim: boolean; labels: boolean };
 type Listener = (s: { hour: number; tod: Tod; live: boolean }) => void;
 
 const reduce = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 const KEY = "kuvend.hour";
 
-const status: Status = { picked: null, working: null, owner: null, dim: false };
+const status: Status = { picked: null, working: null, owner: null, dim: false, labels: true };
 let hour = 3;
 let shown = 3;
 let live = true;
@@ -176,7 +176,7 @@ const CSS = `
 .kv-lamp b { top: 128%; font: 500 10.5px/1 var(--font-mono); letter-spacing: .18em; text-transform: uppercase; }
 .kv-lamp small { top: calc(128% + 16px); font: 400 9.5px/1 var(--font-mono); letter-spacing: .14em; opacity: .8; display: flex; gap: 6px; align-items: center; }
 .kv-lamp.working small::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--c); box-shadow: 0 0 8px var(--c); animation: kv-breathe 1s infinite; }
-.kv-lamp.dark b, .kv-lamp.dark small, .kv-dim .kv-lamp b, .kv-dim .kv-lamp small { opacity: 0; }
+.kv-lamp.dark b, .kv-lamp.dark small, .kv-dim .kv-lamp b, .kv-dim .kv-lamp small, .kv-quiet .kv-lamp b, .kv-quiet .kv-lamp small { opacity: 0; }
 .kv-fx { position: absolute; inset: 0; width: 100%; height: 100%; }
 .kv-grain { position: absolute; inset: 0; opacity: .3; mix-blend-mode: overlay;
   background: repeating-linear-gradient(0deg, rgb(0 0 0 / .07) 0 1px, transparent 1px 3px), url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)' opacity='.5'/></svg>"); }
@@ -240,7 +240,7 @@ export function mountScene(root: HTMLElement) {
           w = h * ASPECT;
         }
       }
-      const center = vw >= 1024 ? vw / 2 + 136 : vw / 2;
+      const center = vw / 2;
       left = Math.min(0, Math.max(vw - w, center - FX * w));
       top = status.dim ? vh - h : Math.min(0, Math.max(vh - h, vh * FY - FY * h));
     }
@@ -266,6 +266,7 @@ export function mountScene(root: HTMLElement) {
 
   function refresh() {
     root.classList.toggle("kv-dim", status.dim);
+    root.classList.toggle("kv-quiet", !status.labels);
     for (const a of AGENTS) {
       const l = lamps[a];
       l.classList.toggle("picked", status.picked === a);

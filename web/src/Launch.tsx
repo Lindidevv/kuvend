@@ -1,10 +1,10 @@
-import { ArrowUp, Check, ChevronDown, Copy, FolderOpen, GitBranch, LoaderCircle, Menu, Settings2, ShieldCheck, SquareTerminal } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Copy, FolderOpen, GitBranch, LoaderCircle, Settings2, ShieldCheck, SquareTerminal } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AGENTS, AGENT_NAME, AGENT_SHORT, api, onPhone, type AgentId, type AppState, type Chat, type Mode, type Project, type Session } from "./api";
-import { openChat, useChats, type Sheet as SheetName } from "./Sidebar";
+import { LedgerButton, openChat, useChats, type Sheet as SheetName } from "./Sidebar";
 import { scene, type Tod } from "./scene";
 import { useSlash } from "./SlashMenu";
-import { AgentDot, ago, Button, cx, Led, ModeSwitch, Sheet, shortPath } from "./ui";
+import { AgentDot, ago, Button, CAP, cx, Led, ModeSwitch, Sheet, shortPath, Sigil } from "./ui";
 
 const INSTALL: Record<AgentId, { cmd: string; login: string }> = {
   claude: { cmd: "npm install -g @anthropic-ai/claude-code", login: "claude" },
@@ -150,7 +150,40 @@ function ProjectPicker({ projects, value, onPick, onError }: { projects: Project
   );
 }
 
-type Recent = { key: string; title: string; where: string; at: string; agent: AgentId; tag: string | null; open: () => Promise<string> };
+type Recent = { key: string; title: string; where: string; seed: string; at: string; agent: AgentId; tag: string | null; running: boolean; open: () => Promise<string> };
+
+// A chat on the home screen: its project's constellation, lit by its agent's lantern from the corner.
+function Letter({ recent: r, feature, onClick }: { recent: Recent; feature: boolean; onClick: (title: HTMLElement) => void }) {
+  const title = useRef<HTMLSpanElement>(null);
+  return (
+    <button type="button" onClick={() => title.current && onClick(title.current)} className={cx("letter group flex h-full w-full items-start text-left", feature ? "gap-4 rounded-[24px] p-5 sm:items-center sm:gap-6 sm:p-6" : "gap-3.5 rounded-[20px] p-4", r.running && "is-working")} style={{ "--c": CAP[r.agent] } as React.CSSProperties}>
+      <span className={cx("letter-sigil grid shrink-0 place-items-center", feature ? "h-16 w-16 rounded-[18px] sm:h-24 sm:w-24" : "h-14 w-14 rounded-[16px]")}>
+        <Sigil seed={`${r.seed}/${r.title}`} color={CAP[r.agent]} size={feature ? 76 : 50} className={feature ? "max-sm:h-[54px] max-sm:w-[54px]" : undefined} />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-1.5 self-stretch">
+        <span className="flex min-w-0 items-center gap-2 font-mono text-[10.5px] tracking-[0.12em] text-silk-3 uppercase">
+          <span className="truncate">{r.where}</span>
+          {r.tag && (
+            <span className="flex shrink-0 items-center gap-1">
+              <span aria-hidden>·</span>
+              {r.tag === "terminal" && <SquareTerminal className="h-3 w-3" aria-hidden />}
+              {r.tag}
+            </span>
+          )}
+          <span className="ml-auto shrink-0">{ago(r.at).replace(" ago", "")}</span>
+        </span>
+        <span ref={title} data-vt-title className={cx("display line-clamp-2 leading-[1.08] text-silk/90 transition-colors group-hover:text-silk", feature ? "text-[clamp(26px,3.4vw,34px)]" : "text-[21px]")}>
+          {r.title}
+        </span>
+        <span className="mt-auto flex items-center gap-2 pt-1 text-[12px] text-silk-3">
+          <AgentDot agent={r.agent} />
+          <span style={{ color: CAP[r.agent] }}>{AGENT_SHORT[r.agent]}</span>
+          {r.running && <span className="flex items-center gap-1.5 text-dawn"><span className="ember-dot" aria-hidden /> working</span>}
+        </span>
+      </span>
+    </button>
+  );
+}
 
 export function Launch({ state, onOpen, initialProject, onNav, onSheet }: { state: AppState | null; onOpen: (id: string) => void; initialProject?: string; onNav: () => void; onSheet: (s: SheetName) => void }) {
   const [project, setProject] = useState<Project | null>(null);
@@ -174,10 +207,12 @@ export function Launch({ state, onOpen, initialProject, onNav, onSheet }: { stat
   }, [state, project]);
 
   const recents = useMemo<Recent[]>(() => {
-    const list: Recent[] = (state?.sessions ?? []).filter((s) => !(s.mirrorOf && (!s.mirrorOf.takenAt || s.sentTo))).slice(0, 12).map((s) => ({ key: s.id, title: s.title, where: s.sentTo ? `on ${s.sentTo.name}` : folder(s.project), at: s.updatedAt, agent: s.agent, tag: s.from === "terminal" ? "terminal" : s.from ? `from ${s.from}` : null, open: async () => s.id }));
-    for (const c of (chats ?? []).filter((c: Chat) => !c.session && c.here).slice(0, 12)) list.push({ key: c.id, title: c.title, where: folder(c.cwd), at: c.updatedAt, agent: c.agent, tag: "terminal", open: () => openChat(c) });
+    const list: Recent[] = (state?.sessions ?? []).filter((s) => !(s.mirrorOf && (!s.mirrorOf.takenAt || s.sentTo))).slice(0, 12).map((s) => ({ key: s.id, title: s.title, where: s.sentTo ? `on ${s.sentTo.name}` : folder(s.project), seed: folder(s.project), running: s.running, at: s.updatedAt, agent: s.agent, tag: s.from === "terminal" ? "terminal" : s.from ? `from ${s.from}` : null, open: async () => s.id }));
+    for (const c of (chats ?? []).filter((c: Chat) => !c.session && c.here).slice(0, 12)) list.push({ key: c.id, title: c.title, where: folder(c.cwd), seed: folder(c.cwd), running: false, at: c.updatedAt, agent: c.agent, tag: "terminal", open: () => openChat(c) });
     return list.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 8);
   }, [state, chats]);
+  // the lanterns' names would show through the chat cards, so they step back while there are any
+  useEffect(() => (scene.set({ labels: recents.length === 0 }), () => scene.set({ labels: true })), [recents.length]);
 
   async function start() {
     if (!project) return setError("Choose a project first.");
@@ -206,10 +241,10 @@ export function Launch({ state, onOpen, initialProject, onNav, onSheet }: { stat
   return (
     <div className="h-dvh overflow-y-auto">
       <HourDial />
-      <div className="flex items-center gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] lg:hidden">
-        <Button tone="quiet" size="sm" aria-label="Chats" onClick={onNav} icon={<Menu className="h-4 w-4" />} />
+      <div className="sticky top-0 z-20 flex items-center gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-5">
+        <LedgerButton state={state} onClick={onNav} />
       </div>
-      <main className="mx-auto flex min-h-[calc(100dvh-3rem)] w-full max-w-[760px] flex-col justify-center gap-10 px-4 pt-8 pb-16 sm:px-8 lg:min-h-dvh">
+      <main className="mx-auto flex min-h-[calc(100dvh-4rem)] w-full max-w-[820px] flex-col justify-center gap-10 px-4 pt-6 pb-16 sm:px-8">
         <header className="rise flex flex-col gap-3">
           <Greeting />
           <h1 className="display text-[clamp(44px,7vw,76px)]">What are we building?</h1>
@@ -309,36 +344,30 @@ export function Launch({ state, onOpen, initialProject, onNav, onSheet }: { stat
         )}
 
         {recents.length > 0 && (
-          <section aria-labelledby="continue" className="rise flex flex-col gap-2 [animation-delay:160ms]">
-            <h2 id="continue" className="silk px-1">
-              Continue
-            </h2>
-            <ul className="grid gap-2 sm:grid-cols-2">
-              {recents.map((r) => (
-                <li key={r.key}>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void r
-                        .open()
-                        .then(onOpen)
-                        .catch((e) => setError(e instanceof Error ? e.message : String(e)))
-                    }
-                    className="plate group flex h-full w-full flex-col gap-2 rounded-[16px] p-4 text-left transition-[background-color,transform] duration-200 hover:bg-white/[0.05] active:scale-[0.99]"
-                  >
-                    <span className="flex items-center gap-2 text-[12px] text-silk-3">
-                      <AgentDot agent={r.agent} />
-                      <span className="truncate">{r.where}</span>
-                      {r.tag && (
-                        <span className="ml-auto flex shrink-0 items-center gap-1 rounded-full bg-white/[0.05] px-2 py-0.5 text-[11px]">
-                          {r.tag === "terminal" && <SquareTerminal className="h-3 w-3" aria-hidden />}
-                          {r.tag}
-                        </span>
-                      )}
-                    </span>
-                    <span className="line-clamp-2 text-[15px] leading-snug text-silk-2 group-hover:text-silk">{r.title}</span>
-                    <span className="mt-auto text-[12px] text-silk-3">{ago(r.at)}</span>
-                  </button>
+          <section aria-labelledby="continue" className="flex flex-col gap-3">
+            <div className="flex items-baseline gap-3 px-1">
+              <h2 id="continue" className="silk">
+                Continue
+              </h2>
+              <button type="button" onClick={onNav} className="ml-auto font-mono text-[10.5px] tracking-[0.14em] text-silk-3 uppercase transition-colors hover:text-silk">
+                All chats
+              </button>
+            </div>
+            {/* A shelf you swipe on a phone; a grid with the newest chat as the feature on a computer. */}
+            <ul className="-mx-4 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-2 [scrollbar-width:none] sm:mx-0 sm:grid sm:grid-cols-2 sm:overflow-visible sm:px-0 sm:pb-0 [&::-webkit-scrollbar]:hidden">
+              {recents.slice(0, 7).map((r, i) => (
+                <li key={r.key} className={cx("rise w-[78vw] max-w-[340px] shrink-0 snap-start sm:w-auto sm:max-w-none", i === 0 && "sm:col-span-2")} style={{ animationDelay: `${140 + i * 55}ms` }}>
+                  <Letter recent={r} feature={i === 0} onClick={(title) => {
+                    // the title flies into the chat's header
+                    title.style.viewTransitionName = "chat-title";
+                    void r
+                      .open()
+                      .then(onOpen)
+                      .catch((e) => {
+                        title.style.viewTransitionName = "";
+                        setError(e instanceof Error ? e.message : String(e));
+                      });
+                  }} />
                 </li>
               ))}
             </ul>
