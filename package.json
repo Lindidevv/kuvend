@@ -37,7 +37,7 @@
     "build": "vite build && tsc -p tsconfig.server.json",
     "start": "node bin/kuvend.mjs",
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.web.json --noEmit",
-    "test": "tsx --test --test-concurrency=1 server/core.test.ts server/agents.test.ts server/sync.test.ts server/chats.test.ts server/mirror.test.ts",
+    "test": "tsx --test --test-concurrency=1 server/core.test.ts server/agents.test.ts server/sync.test.ts server/chats.test.ts server/mirror.test.ts server/github.test.ts",
     "prepublishOnly": "npm run build && npm test",
     "build:site": "node site-src/build.mjs"
   },
@@ -50,6 +50,7 @@
   "devDependencies": {
     "@fontsource-variable/geist": "^5.3.0",
     "@fontsource-variable/geist-mono": "^5.3.0",
+    "@lobehub/icons-static-svg": "^1.107.0",
     "@tailwindcss/vite": "^4.3.5",
     "@types/cross-spawn": "^6.0.6",
     "@types/node": "^26.6.6",
@@ -60,6 +61,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "shaders": "^4.0.7",
+    "simple-icons": "^16.40.0",
     "tailwindcss": "^4.3.5",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",

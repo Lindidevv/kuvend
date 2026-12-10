@@ -1,7 +1,8 @@
 import { LoaderCircle, Plus, Search, Server, Settings2, Smartphone, SquareTerminal, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AGENT_SHORT, api, onPhone, type AgentId, type AppState, type Chat, type Peer, type SessionSummary } from "./api";
-import { ago, CAP, cx, Led, Mark, Sigil } from "./ui";
+import { ago, CAP, cx, Led, Mark } from "./ui";
+import { AgentLogo, ChatTile } from "./marks";
 
 const folder = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 
@@ -54,7 +55,7 @@ export function LedgerButton({ state, onClick, compact }: { state: AppState | nu
   );
 }
 
-type Row = { key: string; title: string; seed: string; where: string; agent: AgentId; at: string; running: boolean; source: "kuvend" | "terminal"; disabled?: boolean; note?: string; open: () => void | Promise<void> };
+type Row = { key: string; title: string; seed: string; dir?: string; where: string; agent: AgentId; at: string; running: boolean; source: "kuvend" | "terminal"; disabled?: boolean; note?: string; open: () => void | Promise<void> };
 
 const DAYS = ["Today", "Yesterday", "This week", "Earlier"] as const;
 function dayOf(iso: string) {
@@ -99,6 +100,7 @@ export function Ledger({ open, onClose, state, current, currentRunning, onOpen, 
       key: s.id,
       title: s.title,
       seed: folder(s.project),
+      dir: s.project,
       where: s.sentTo ? `on ${s.sentTo.name}` : folder(s.project),
       agent: s.agent,
       at: s.updatedAt,
@@ -111,6 +113,7 @@ export function Ledger({ open, onClose, state, current, currentRunning, onOpen, 
         key: `${c.agent}:${c.id}`,
         title: c.title,
         seed: folder(c.cwd),
+        dir: c.cwd,
         where: folder(c.cwd),
         agent: c.agent,
         at: c.updatedAt,
@@ -256,16 +259,16 @@ function LedgerRow({ row, on, busy, disabled }: { row: Row; on: boolean; busy: b
       title={row.note}
       className={cx("group flex w-full items-center gap-3 rounded-[14px] px-2.5 py-2 text-left transition-colors duration-150 outline-none focus-visible:bg-white/[0.08] disabled:opacity-45", on ? "bg-white/[0.08] shadow-[inset_0_0_0_1px_rgb(255_255_255/0.07)]" : "hover:bg-white/[0.05]")}
     >
-      <span className="relative grid h-10 w-10 shrink-0 place-items-center rounded-[12px] bg-black/30 shadow-[inset_0_0_0_1px_rgb(255_255_255/0.06)]">
-        <Sigil seed={`${row.seed}/${row.title}`} color={CAP[row.agent]} size={34} />
+      <ChatTile title={row.title} seed={row.seed} dir={row.dir} color={CAP[row.agent]} mark={18} sigil={34} className="relative h-10 w-10 rounded-[12px] bg-black/30 shadow-[inset_0_0_0_1px_rgb(255_255_255/0.06)]">
         {row.running && <span className="ember-dot absolute -top-0.5 -right-0.5" aria-label="Working" role="img" />}
-      </span>
+      </ChatTile>
       <span className="min-w-0 flex-1">
         <span className={cx("block truncate text-[14px]", on ? "text-silk" : "text-silk-2 group-hover:text-silk")}>{row.title}</span>
         <span className="flex min-w-0 items-center gap-1.5 truncate text-[12px] text-silk-3">
           <span className="truncate">{row.where}</span>
           <span aria-hidden>·</span>
-          <span className="shrink-0" style={{ color: CAP[row.agent] }}>
+          <span className="flex shrink-0 items-center gap-1" style={{ color: CAP[row.agent] }}>
+            <AgentLogo agent={row.agent} className="h-3 w-3 text-silk-2" />
             {AGENT_SHORT[row.agent]}
           </span>
           {row.source === "terminal" && <SquareTerminal className="h-3 w-3 shrink-0" aria-label="From your terminal" />}

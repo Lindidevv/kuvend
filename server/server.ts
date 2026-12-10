@@ -11,6 +11,7 @@ import * as handoff from "./handoff.js";
 import * as mirror from "./mirror.js";
 import { autostartOn, setAutostart } from "./autostart.js";
 import * as git from "./git.js";
+import * as github from "./github.js";
 import { run } from "./proc.js";
 import { detectCommand, errorContext, onRunState, runState, startApp, stopApp } from "./runapp.js";
 import * as council from "./council.js";
@@ -124,7 +125,31 @@ async function inspect(dir: string) {
     branch: repo ? await git.branch(dir) : null,
     run: run?.label ?? null,
     notes: !!readNotes(dir).text,
+    github: repo ? await github.remoteSlug(dir).catch(() => null) : null,
   };
+}
+
+// A project's own icon (its favicon or app icon), so its chats carry the logo of what is being built.
+const ICONS = ["app/icon.svg", "app/icon.png", "src/app/icon.svg", "src/app/icon.png", "public/favicon.svg", "public/icon.svg", "public/logo.svg", "public/icon.png", "public/apple-touch-icon.png", "public/favicon.png", "web/public/favicon.svg", "site/favicon.svg", "app/favicon.ico", "src/app/favicon.ico", "public/favicon.ico", "favicon.svg", "favicon.ico"];
+const ICON_MIME: Record<string, string> = { ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon" };
+const iconCache = new Map<string, { at: number; icon: string | null }>();
+function projectIcon(dir: string): string | null {
+  const hit = iconCache.get(dir);
+  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.icon;
+  let icon: string | null = null;
+  for (const rel of ICONS) {
+    const f = path.join(dir, rel);
+    try {
+      const st = fs.statSync(f);
+      if (!st.isFile() || st.size > 256_000) continue;
+      icon = `data:${ICON_MIME[path.extname(f)]};base64,${fs.readFileSync(f).toString("base64")}`;
+      break;
+    } catch {
+      /* next */
+    }
+  }
+  iconCache.set(dir, { at: Date.now(), icon });
+  return icon;
 }
 
 type Handler = (req: http.IncomingMessage, m: RegExpMatchArray, url: URL) => Promise<unknown>;
@@ -391,6 +416,23 @@ route("DELETE", "/api/remote/devices/(d[0-9a-f]{10})", async (req, m) => {
 });
 
 route("POST", "/api/project/inspect", async (req) => inspect(folder((await body(req)).path)));
+
+route("GET", "/api/project/icon", async (_r, _m, url) => {
+  const p = str(url.searchParams.get("path"), 2000).trim();
+  if (!p || !path.isAbsolute(p) || !fs.existsSync(p) || git.tooBroad(p)) return { icon: null };
+  return { icon: projectIcon(path.resolve(p)) };
+});
+
+// ---------- GitHub repos ----------
+route("GET", "/api/github/repos", async (_r, _m, url) => github.listRepos(url.searchParams.get("fresh") === "1"));
+route("POST", "/api/github/open", async (req) => {
+  try {
+    const { dir, cloned } = await github.openRepo((await body(req)).repo);
+    return { project: await inspect(dir), cloned };
+  } catch (e) {
+    throw new HttpError(400, e instanceof Error ? e.message : String(e));
+  }
+});
 
 route("POST", "/api/project/git-init", async (req) => {
   const dir = folder((await body(req)).path);

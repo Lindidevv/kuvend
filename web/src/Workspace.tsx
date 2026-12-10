@@ -8,10 +8,11 @@ import { Monitor, type Tab } from "./Monitor";
 import { SendToServer } from "./Phone";
 import { LedgerButton, type Sheet as SheetName } from "./Sidebar";
 import { Take } from "./Take";
-import { AgentDot, Button, cx, ModeSwitch, shortPath } from "./ui";
+import { Button, cx, ModeSwitch, shortPath } from "./ui";
+import { AgentLogo } from "./marks";
+import { ModelMenu } from "./ModelMenu";
 import { useSession } from "./useSession";
 
-const FREE = /[-:]free$/i; // OpenCode's free models
 
 const QUICK = [
   { label: "Explain what you changed", prompt: "Explain what you just changed in plain words, as if I'm new to coding. Which files, what each change does, and how I can check it works." },
@@ -159,7 +160,7 @@ export function Workspace({ id, remote, state, onHome, refreshState, onNav, onRu
         <div className="min-w-0 flex-1 pl-1">
           <h1 className="display truncate text-[19px] leading-tight" style={{ viewTransitionName: "chat-title" }}>{session.title}</h1>
           <p className="flex min-w-0 items-center gap-1.5 truncate text-[12px] text-silk-3">
-            <AgentDot agent={session.agent} />
+            <AgentLogo agent={session.agent} className="h-3 w-3 text-silk-2" />
             <span className="truncate">{projectName}</span>
             {session.branch && (
               <span className="hidden items-center gap-1 font-mono sm:inline-flex">
@@ -347,7 +348,7 @@ export function Workspace({ id, remote, state, onHome, refreshState, onNav, onRu
             {/* Another agent picked: one press hands the chat over, and it carries on where this one stopped. */}
             {!running && agent !== session.agent && turns.some((t) => t.kind === "chat") && (
               <div className="glass-quiet flex items-center gap-3 rounded-[18px] py-2 pr-2 pl-4">
-                <AgentDot agent={agent} />
+                <AgentLogo agent={agent} className="h-3.5 w-3.5" />
                 <p className="min-w-0 flex-1 text-[13px] leading-snug text-silk-2">
                   {AGENT_NAME[agent]} reads this whole chat and carries on with the task.
                 </p>
@@ -392,50 +393,13 @@ export function Workspace({ id, remote, state, onHome, refreshState, onNav, onRu
                 <div role="radiogroup" aria-label="Agent" className="inline-flex shrink-0 rounded-full bg-black/25 p-[3px] shadow-[inset_0_0_0_1px_rgb(255_255_255/0.07)]">
                   {AGENTS.map((a) => (
                     <button key={a} type="button" role="radio" aria-checked={agent === a} aria-label={AGENT_NAME[a]} disabled={!!state && !installed.includes(a)} onClick={() => setAgent(a)} className={cx("flex min-h-8 items-center gap-1.5 rounded-full px-2.5 text-[12.5px] font-medium transition-colors disabled:opacity-35", agent === a ? "bg-white/[0.12] text-silk" : "text-silk-3 hover:text-silk")}>
-                      <AgentDot agent={a} />
+                      <AgentLogo agent={a} className="h-3.5 w-3.5" />
                       <span className="max-sm:hidden">{AGENT_SHORT[a]}</span>
                     </button>
                   ))}
                 </div>
                 <ModeSwitch value={mode} onChange={setMode} />
-                <input
-                  key={`${agent}:${models[agent] ?? ""}`}
-                  defaultValue={models[agent] ?? ""}
-                  onBlur={(e) => {
-                    if (e.target.value.trim() !== (models[agent] ?? "")) saveModel(agent, e.target.value);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      (e.target as HTMLInputElement).blur();
-                    }
-                  }}
-                  list={`models-${agent}`}
-                  aria-label={`Model for ${AGENT_NAME[agent]}`}
-                  title={`Which model ${AGENT_NAME[agent]} uses. Empty means its own default. Saved for every chat.`}
-                  placeholder="model"
-                  className="hidden min-h-8 w-[110px] rounded-full bg-black/25 px-3 font-mono text-[12px] text-silk-2 shadow-[inset_0_0_0_1px_rgb(255_255_255/0.07)] outline-none placeholder:font-sans placeholder:text-silk-3 focus:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.2)] md:block"
-                />
-                <datalist id={`models-${agent}`}>
-                  {(suggest[agent] ?? []).map((m) => (
-                    <option key={m} value={m} label={FREE.test(m) ? "free" : undefined} />
-                  ))}
-                </datalist>
-                {/* On a phone: a plain list to pick from (free models first, marked). */}
-                <select
-                  value={models[agent] ?? ""}
-                  onChange={(e) => saveModel(agent, e.target.value)}
-                  aria-label={`Model for ${AGENT_NAME[agent]}`}
-                  className="min-h-8 max-w-[44vw] shrink-0 truncate rounded-full bg-black/25 px-2.5 font-mono text-[12px] text-silk-2 shadow-[inset_0_0_0_1px_rgb(255_255_255/0.07)] outline-none md:hidden"
-                >
-                  <option value="">default</option>
-                  {[...new Set([...(models[agent] ? [models[agent]!] : []), ...(suggest[agent] ?? [])])].map((m) => (
-                    <option key={m} value={m}>
-                      {m.replace(/^opencode\//, "")}
-                      {FREE.test(m) ? " · free" : ""}
-                    </option>
-                  ))}
-                </select>
+                <ModelMenu agent={agent} value={models[agent] ?? ""} suggestions={suggest[agent] ?? []} onPick={(m) => saveModel(agent, m)} />
                 </div>
                 {running ? (
                   <button type="button" aria-label="Stop" onClick={() => void act("stop", () => api(`/api/sessions/${id}/stop`, { body: {} }))} className="ml-auto grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/[0.1] text-silk shadow-[inset_0_0_0_1px_rgb(255_255_255/0.15)] transition-transform active:scale-95">

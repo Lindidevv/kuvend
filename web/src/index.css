@@ -355,6 +355,24 @@
     }
   }
 
+  /* ---------- a chat's mark: a logo or topic over its constellation ---------- */
+  .mark-tile > * {
+    grid-area: 1 / 1;
+  }
+  .mark-tile:has(.chat-mark) .sigil {
+    opacity: 0.28;
+  }
+  .chat-mark {
+    filter: drop-shadow(0 0 12px color-mix(in srgb, var(--c) 45%, transparent));
+    animation: mark-in 520ms var(--ease-out) both;
+  }
+  @keyframes mark-in {
+    from {
+      opacity: 0;
+      transform: scale(0.88);
+    }
+  }
+
   /* ---------- a project's constellation ---------- */
   .sigil-line {
     fill: none;
@@ -495,6 +513,7 @@
     .bubble-in,
     .agent-thread::before,
     .ink-word,
+    .chat-mark,
     .take-in,
     .rise,
     .led-pulse,

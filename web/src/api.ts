@@ -65,7 +65,9 @@ export type Session = {
 // A copy this server keeps of a chat on another computer (your laptop); taken over when that one is off.
 export type MirrorOf = { name: string; at: string; takenAt?: string };
 
-export type Project = { path: string; name: string; repo: boolean; commits: boolean; branch: string | null; run: string | null; notes: boolean };
+export type Project = { path: string; name: string; repo: boolean; commits: boolean; branch: string | null; run: string | null; notes: boolean; github?: string | null };
+// A GitHub repo you can work in; local is the folder of a clone this computer already has.
+export type Repo = { slug: string; description: string; private: boolean; fork: boolean; archived: boolean; language: string | null; pushedAt: string; local: string | null };
 export type SessionSummary = { id: string; title: string; project: string; agent: AgentId; branch?: string; turns: number; running: boolean; updatedAt: string; from: string | null; sentTo: { name: string; url: string } | null; mirrorOf?: MirrorOf | null };
 export type AppState = { agents: Record<AgentId, { installed: boolean; version?: string; signedIn?: boolean }>; projects: Project[]; sessions: SessionSummary[]; machine: string };
 // A Claude Code or Codex chat from the terminal (or their apps) on this computer.

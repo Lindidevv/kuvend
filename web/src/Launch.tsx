@@ -1,10 +1,12 @@
-import { ArrowUp, Check, ChevronDown, Copy, FolderOpen, GitBranch, LoaderCircle, Settings2, ShieldCheck, SquareTerminal } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Copy, FolderOpen, GitBranch, LoaderCircle, Lock, Search, Settings2, ShieldCheck, SquareTerminal } from "lucide-react";
+import { siGithub } from "simple-icons";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AGENTS, AGENT_NAME, AGENT_SHORT, api, onPhone, type AgentId, type AppState, type Chat, type Mode, type Project, type Session } from "./api";
+import { AGENTS, AGENT_NAME, AGENT_SHORT, api, onPhone, type AgentId, type AppState, type Chat, type Mode, type Project, type Repo, type Session } from "./api";
 import { LedgerButton, openChat, useChats, type Sheet as SheetName } from "./Sidebar";
 import { scene, type Tod } from "./scene";
 import { useSlash } from "./SlashMenu";
-import { AgentDot, ago, Button, CAP, cx, Led, ModeSwitch, Sheet, shortPath, Sigil } from "./ui";
+import { ago, Button, CAP, cx, Led, ModeSwitch, Sheet, shortPath } from "./ui";
+import { AgentLogo, ChatTile } from "./marks";
 
 const INSTALL: Record<AgentId, { cmd: string; login: string }> = {
   claude: { cmd: "npm install -g @anthropic-ai/claude-code", login: "claude" },
@@ -71,24 +73,117 @@ function Greeting() {
 const folder = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 
 // Which project the next chat works in: recent ones, the folder picker (on the computer), or a path.
+function GithubMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden className={cx("h-3.5 w-3.5 shrink-0", className)}>
+      <path d={siGithub.path} />
+    </svg>
+  );
+}
+
+// Your GitHub repos: the ones you own, collaborate on or reach through an org, newest push first. Picking
+// one opens a clone this computer already has, or clones it once.
+function RepoList({ onOpen, busy }: { onOpen: (slug: string) => void; busy: string }) {
+  const [list, setList] = useState<{ signedIn: boolean; why?: string; repos: Repo[] } | null>(null);
+  const [q, setQ] = useState("");
+  const [failed, setFailed] = useState("");
+  useEffect(() => {
+    api<{ signedIn: boolean; why?: string; repos: Repo[] }>("/api/github/repos")
+      .then((r) => setList({ signedIn: r?.signedIn === true, why: r?.why, repos: Array.isArray(r?.repos) ? r.repos : [] }))
+      .catch((e) => setFailed(e instanceof Error ? e.message : String(e)));
+  }, []);
+  const needle = q.trim().toLowerCase();
+  const shown = (list?.repos ?? []).filter((r) => !needle || r.slug.toLowerCase().includes(needle) || r.description.toLowerCase().includes(needle)).slice(0, 60);
+  const typedSlug = (() => {
+    const m = q.trim().replace(/\.git$/i, "").replace(/\/+$/, "").match(/^(?:(?:https?:\/\/)?(?:www\.)?github\.com\/|git@github\.com:)?([A-Za-z0-9-]+\/[A-Za-z0-9._-]+)$/i);
+    return m && !shown.some((r) => r.slug.toLowerCase() === m[1].toLowerCase()) ? m[1] : null;
+  })();
+  return (
+    <div>
+      <form
+        className="flex items-center gap-2 rounded-[12px] bg-black/25 px-2.5 shadow-[inset_0_0_0_1px_rgb(255_255_255/0.06)] focus-within:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.2)]"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const pick = typedSlug ?? (shown.length === 1 ? shown[0].slug : null);
+          if (pick) onOpen(pick);
+        }}
+      >
+        <Search className="h-3.5 w-3.5 shrink-0 text-silk-3" aria-hidden />
+        <label htmlFor="repo-q" className="sr-only">
+          Find a repo, or paste owner/name
+        </label>
+        <input id="repo-q" autoFocus={!onPhone} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a repo, or paste owner/name" className="min-h-9 min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-silk-3" />
+      </form>
+      <ul className="mt-1.5 max-h-[min(300px,45dvh)] overflow-y-auto">
+        {typedSlug && (
+          <li>
+            <RepoRow repo={{ slug: typedSlug, description: "Open this repo", private: false, fork: false, archived: false, language: null, pushedAt: "", local: null }} busy={busy} onOpen={onOpen} />
+          </li>
+        )}
+        {!list && !failed && (
+          <li className="flex items-center gap-2 px-3 py-3 text-[13px] text-silk-3">
+            <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> Asking GitHub…
+          </li>
+        )}
+        {shown.map((r) => (
+          <li key={r.slug}>
+            <RepoRow repo={r} busy={busy} onOpen={onOpen} />
+          </li>
+        ))}
+        {list?.signedIn && shown.length === 0 && !typedSlug && <li className="px-3 py-3 text-[13px] text-silk-3">No repo matches "{q.trim()}".</li>}
+      </ul>
+      {(failed || (list && !list.signedIn)) && (
+        <p className="px-2.5 pt-2 pb-1 text-[12.5px] leading-relaxed text-silk-3">
+          {failed ||
+            (list?.why === "missing" ? (
+              <>Install the GitHub CLI on this computer to see your repos here. You can still paste a public repo above.</>
+            ) : (
+              <>
+                Sign in to GitHub on this computer to see your repos: <span className="font-mono text-silk-2">gh auth login</span>. You can still paste a public repo above.
+              </>
+            ))}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function RepoRow({ repo: r, busy, onOpen }: { repo: Repo; busy: string; onOpen: (slug: string) => void }) {
+  const [owner, name] = r.slug.split("/");
+  const working = busy === r.slug;
+  return (
+    <button type="button" disabled={!!busy} onClick={() => onOpen(r.slug)} className="flex w-full items-center gap-2.5 rounded-[12px] px-2.5 py-2 text-left transition-colors hover:bg-white/[0.07] disabled:opacity-60">
+      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[10px] bg-white/[0.06] shadow-[inset_0_0_0_1px_rgb(255_255_255/0.06)]">{working ? <LoaderCircle className="h-4 w-4 animate-spin text-silk-2" /> : <GithubMark className="h-4 w-4 text-silk" />}</span>
+      <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 items-center gap-1.5 text-[14px]">
+          <span className="truncate">{name}</span>
+          {r.private && <Lock className="h-3 w-3 shrink-0 text-silk-3" aria-label="Private" />}
+        </span>
+        <span className="block truncate text-[11.5px] text-silk-3">{working ? (r.local ? "Opening…" : "Cloning, this can take a minute…") : [owner, r.language, r.local ? "on this computer" : null, r.pushedAt ? ago(r.pushedAt) : null].filter(Boolean).join(" · ")}</span>
+      </span>
+    </button>
+  );
+}
+
 function ProjectPicker({ projects, value, onPick, onError }: { projects: Project[]; value: Project | null; onPick: (p: Project) => void; onError: (e: string) => void }) {
   const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<"folders" | "github">("folders");
   const [typed, setTyped] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState("");
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
-    const off = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const off = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && !busy && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && !busy && setOpen(false);
     addEventListener("mousedown", off);
     addEventListener("keydown", esc);
     return () => {
       removeEventListener("mousedown", off);
       removeEventListener("keydown", esc);
     };
-  }, [open]);
-  async function run(fn: () => Promise<Project | null>) {
-    setBusy(true);
+  }, [open, busy]);
+  async function run(key: string, fn: () => Promise<Project | null>) {
+    setBusy(key);
     onError("");
     try {
       const p = await fn();
@@ -99,67 +194,81 @@ function ProjectPicker({ projects, value, onPick, onError }: { projects: Project
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     }
-    setBusy(false);
+    setBusy("");
   }
+  const openRepo = (slug: string) => void run(slug, async () => (await api<{ project: Project | null }>("/api/github/open", { body: { repo: slug } })).project);
   return (
     <div ref={ref} className="relative">
       <button type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex min-h-9 max-w-[220px] items-center gap-2 rounded-full bg-white/[0.06] px-3.5 text-[13px] text-silk shadow-[inset_0_0_0_1px_rgb(255_255_255/0.09)] transition-colors hover:bg-white/[0.1]">
-        <FolderOpen className="h-3.5 w-3.5 shrink-0 text-silk-2" aria-hidden />
+        {value?.github ? <GithubMark className="text-silk" /> : <FolderOpen className="h-3.5 w-3.5 shrink-0 text-silk-2" aria-hidden />}
         <span className="truncate">{value ? value.name : "Choose a project"}</span>
         <ChevronDown className="h-3.5 w-3.5 shrink-0 text-silk-3" aria-hidden />
       </button>
       {open && (
-        <div role="dialog" aria-label="Choose a project" className="glass take-in absolute bottom-[calc(100%+10px)] left-0 z-30 w-[min(360px,82vw)] rounded-[18px] p-2">
-          {!onPhone && (
-            <button type="button" disabled={busy} onClick={() => void run(async () => (await api<{ project: Project | null }>("/api/pick-folder", { body: {} })).project)} className="flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2.5 text-left text-[14px] hover:bg-white/[0.07]">
-              {busy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <FolderOpen className="h-4 w-4 text-silk-2" />} Choose a folder…
-            </button>
-          )}
-          {projects.length > 0 && <p className="silk px-3 pt-2 pb-1">Recent</p>}
-          <ul className="max-h-[240px] overflow-y-auto">
-            {projects.map((p) => (
-              <li key={p.path}>
-                <button type="button" onClick={() => (onPick(p), setOpen(false))} className="flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2 text-left hover:bg-white/[0.07]">
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[14px]">{p.name}</span>
-                    <span className="block truncate font-mono text-[11.5px] text-silk-3">{shortPath(p.path)}</span>
-                  </span>
-                  {value?.path === p.path && <Check className="h-4 w-4 text-dawn" aria-hidden />}
-                </button>
-              </li>
+        <div role="dialog" aria-label="Choose a project" className="glass take-in absolute top-[calc(100%+10px)] left-0 z-30 w-[min(380px,86vw)] origin-top-left rounded-[18px] bg-[rgb(12_14_20/0.82)] p-2 max-sm:fixed max-sm:inset-x-3 max-sm:top-[max(0.75rem,env(safe-area-inset-top))] max-sm:bottom-auto max-sm:w-auto max-sm:origin-top">
+          <div role="tablist" aria-label="Where the project is" className="mb-1.5 grid grid-cols-2 gap-1 rounded-[12px] bg-black/25 p-[3px]">
+            {(["folders", "github"] as const).map((t) => (
+              <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={cx("flex min-h-8 items-center justify-center gap-1.5 rounded-[10px] text-[12.5px] font-medium transition-colors", tab === t ? "bg-white/[0.12] text-silk" : "text-silk-3 hover:text-silk")}>
+                {t === "github" ? <GithubMark /> : <FolderOpen className="h-3.5 w-3.5" aria-hidden />}
+                {t === "github" ? "GitHub" : "Folders"}
+              </button>
             ))}
-          </ul>
-          <form
-            className="mt-1 flex gap-1.5 border-t border-rule p-1.5 pt-2.5"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (typed.trim()) void run(() => api<Project>("/api/project/inspect", { body: { path: typed.trim() } }));
-            }}
-          >
-            <label htmlFor="path" className="sr-only">
-              Folder path
-            </label>
-            <input id="path" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="or paste a folder path" className="min-h-9 min-w-0 flex-1 rounded-[10px] bg-black/25 px-2.5 font-mono text-[12.5px] outline-none placeholder:font-sans placeholder:text-silk-3 focus:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.2)]" />
-            <Button size="sm" type="submit" disabled={!typed.trim() || busy}>
-              Open
-            </Button>
-          </form>
+          </div>
+          {tab === "github" ? (
+            <RepoList onOpen={openRepo} busy={busy} />
+          ) : (
+            <>
+              {!onPhone && (
+                <button type="button" disabled={!!busy} onClick={() => void run("pick", async () => (await api<{ project: Project | null }>("/api/pick-folder", { body: {} })).project)} className="flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2.5 text-left text-[14px] hover:bg-white/[0.07]">
+                  {busy === "pick" ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <FolderOpen className="h-4 w-4 text-silk-2" />} Choose a folder…
+                </button>
+              )}
+              {projects.length > 0 && <p className="silk px-3 pt-2 pb-1">Recent</p>}
+              <ul className="max-h-[240px] overflow-y-auto">
+                {projects.map((p) => (
+                  <li key={p.path}>
+                    <button type="button" onClick={() => (onPick(p), setOpen(false))} className="flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2 text-left hover:bg-white/[0.07]">
+                      {p.github ? <GithubMark className="text-silk-2" /> : <FolderOpen className="h-3.5 w-3.5 shrink-0 text-silk-3" aria-hidden />}
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[14px]">{p.name}</span>
+                        <span className="block truncate font-mono text-[11.5px] text-silk-3">{p.github ?? shortPath(p.path)}</span>
+                      </span>
+                      {value?.path === p.path && <Check className="h-4 w-4 text-dawn" aria-hidden />}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <form
+                className="mt-1 flex gap-1.5 border-t border-rule p-1.5 pt-2.5"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (typed.trim()) void run("path", () => api<Project>("/api/project/inspect", { body: { path: typed.trim() } }));
+                }}
+              >
+                <label htmlFor="path" className="sr-only">
+                  Folder path
+                </label>
+                <input id="path" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="or paste a folder path" className="min-h-9 min-w-0 flex-1 rounded-[10px] bg-black/25 px-2.5 font-mono text-[12.5px] outline-none placeholder:font-sans placeholder:text-silk-3 focus:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.2)]" />
+                <Button size="sm" type="submit" disabled={!typed.trim() || !!busy}>
+                  Open
+                </Button>
+              </form>
+            </>
+          )}
         </div>
       )}
     </div>
   );
 }
 
-type Recent = { key: string; title: string; where: string; seed: string; at: string; agent: AgentId; tag: string | null; running: boolean; open: () => Promise<string> };
+type Recent = { key: string; title: string; where: string; seed: string; dir?: string; at: string; agent: AgentId; tag: string | null; running: boolean; open: () => Promise<string> };
 
 // A chat on the home screen: its project's constellation, lit by its agent's lantern from the corner.
 function Letter({ recent: r, feature, onClick }: { recent: Recent; feature: boolean; onClick: (title: HTMLElement) => void }) {
   const title = useRef<HTMLSpanElement>(null);
   return (
     <button type="button" onClick={() => title.current && onClick(title.current)} className={cx("letter group flex h-full w-full items-start text-left", feature ? "gap-4 rounded-[24px] p-5 sm:items-center sm:gap-6 sm:p-6" : "gap-3.5 rounded-[20px] p-4", r.running && "is-working")} style={{ "--c": CAP[r.agent] } as React.CSSProperties}>
-      <span className={cx("letter-sigil grid shrink-0 place-items-center", feature ? "h-16 w-16 rounded-[18px] sm:h-24 sm:w-24" : "h-14 w-14 rounded-[16px]")}>
-        <Sigil seed={`${r.seed}/${r.title}`} color={CAP[r.agent]} size={feature ? 76 : 50} className={feature ? "max-sm:h-[54px] max-sm:w-[54px]" : undefined} />
-      </span>
+      <ChatTile title={r.title} seed={r.seed} dir={r.dir} color={CAP[r.agent]} mark={feature ? 34 : 24} sigil={feature ? 76 : 50} className={cx("letter-sigil", feature ? "h-16 w-16 rounded-[18px] sm:h-24 sm:w-24 [&_.sigil]:max-sm:h-[54px] [&_.sigil]:max-sm:w-[54px]" : "h-14 w-14 rounded-[16px]")} />
       <span className="flex min-w-0 flex-1 flex-col gap-1.5 self-stretch">
         <span className="flex min-w-0 items-center gap-2 font-mono text-[10.5px] tracking-[0.12em] text-silk-3 uppercase">
           <span className="truncate">{r.where}</span>
@@ -176,7 +285,7 @@ function Letter({ recent: r, feature, onClick }: { recent: Recent; feature: bool
           {r.title}
         </span>
         <span className="mt-auto flex items-center gap-2 pt-1 text-[12px] text-silk-3">
-          <AgentDot agent={r.agent} />
+          <AgentLogo agent={r.agent} className="h-3.5 w-3.5 text-silk" />
           <span style={{ color: CAP[r.agent] }}>{AGENT_SHORT[r.agent]}</span>
           {r.running && <span className="flex items-center gap-1.5 text-dawn"><span className="ember-dot" aria-hidden /> working</span>}
         </span>
@@ -207,8 +316,8 @@ export function Launch({ state, onOpen, initialProject, onNav, onSheet }: { stat
   }, [state, project]);
 
   const recents = useMemo<Recent[]>(() => {
-    const list: Recent[] = (state?.sessions ?? []).filter((s) => !(s.mirrorOf && (!s.mirrorOf.takenAt || s.sentTo))).slice(0, 12).map((s) => ({ key: s.id, title: s.title, where: s.sentTo ? `on ${s.sentTo.name}` : folder(s.project), seed: folder(s.project), running: s.running, at: s.updatedAt, agent: s.agent, tag: s.from === "terminal" ? "terminal" : s.from ? `from ${s.from}` : null, open: async () => s.id }));
-    for (const c of (chats ?? []).filter((c: Chat) => !c.session && c.here).slice(0, 12)) list.push({ key: c.id, title: c.title, where: folder(c.cwd), seed: folder(c.cwd), running: false, at: c.updatedAt, agent: c.agent, tag: "terminal", open: () => openChat(c) });
+    const list: Recent[] = (state?.sessions ?? []).filter((s) => !(s.mirrorOf && (!s.mirrorOf.takenAt || s.sentTo))).slice(0, 12).map((s) => ({ key: s.id, title: s.title, where: s.sentTo ? `on ${s.sentTo.name}` : folder(s.project), seed: folder(s.project), dir: s.project, running: s.running, at: s.updatedAt, agent: s.agent, tag: s.from === "terminal" ? "terminal" : s.from ? `from ${s.from}` : null, open: async () => s.id }));
+    for (const c of (chats ?? []).filter((c: Chat) => !c.session && c.here).slice(0, 12)) list.push({ key: c.id, title: c.title, where: folder(c.cwd), seed: folder(c.cwd), dir: c.cwd, running: false, at: c.updatedAt, agent: c.agent, tag: "terminal", open: () => openChat(c) });
     return list.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 8);
   }, [state, chats]);
   // the lanterns' names would show through the chat cards, so they step back while there are any
@@ -251,7 +360,7 @@ export function Launch({ state, onOpen, initialProject, onNav, onSheet }: { stat
         </header>
 
         <form
-          className="rise glass relative flex flex-col rounded-[26px] [animation-delay:80ms]"
+          className="rise glass relative z-20 flex flex-col rounded-[26px] [animation-delay:80ms]"
           onSubmit={(e) => {
             e.preventDefault();
             void start();
@@ -281,7 +390,7 @@ export function Launch({ state, onOpen, initialProject, onNav, onSheet }: { stat
             <div role="radiogroup" aria-label="Agent" className="inline-flex rounded-full bg-black/25 p-[3px] shadow-[inset_0_0_0_1px_rgb(255_255_255/0.07)]">
               {AGENTS.map((a) => (
                 <button key={a} type="button" role="radio" aria-checked={who === a} disabled={!!state && !state.agents[a]?.installed} onClick={() => setAgent(a)} className={cx("flex min-h-8 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-colors disabled:opacity-35", who === a ? "bg-white/[0.12] text-silk" : "text-silk-3 hover:text-silk")}>
-                  <AgentDot agent={a} />
+                  <AgentLogo agent={a} className="h-3.5 w-3.5" />
                   {AGENT_SHORT[a]}
                 </button>
               ))}
@@ -385,7 +494,7 @@ function ChannelCheck({ agent, info }: { agent: AgentId; info?: { installed: boo
     <div className="flex flex-col gap-2.5 border-t border-rule pt-3 first:border-0 first:pt-0">
       <div className="flex items-center justify-between gap-2">
         <span className="flex items-center gap-2 text-[15px]">
-          <AgentDot agent={agent} /> {AGENT_NAME[agent]}
+          <AgentLogo agent={agent} className="h-3.5 w-3.5" /> {AGENT_NAME[agent]}
         </span>
         {info ? (
           <span className="flex items-center gap-1.5 font-mono text-[12px] text-silk-3">
