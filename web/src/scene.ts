@@ -160,6 +160,8 @@ const CSS = `
 .kv-paint { display: none; }
 .kv-gl .kv-paint { display: block; }
 .kv-scrim { position: absolute; inset: -4%; transition: background 1.2s ease; }
+.kv-lamp { transition: opacity .8s ease; }
+.kv-scene:not(.kv-shown) .kv-lamp { opacity: 0; }
 .kv-lamp { position: absolute; width: 4.2%; height: 9%; transform: translate(-50%, -58%); }
 .kv-lamp i { position: absolute; left: 50%; top: 50%; border-radius: 50%; transform: translate(-50%, -50%); mix-blend-mode: screen; transition: opacity .9s ease, width .9s cubic-bezier(.16,1,.3,1), height .9s cubic-bezier(.16,1,.3,1); }
 .kv-halo { width: 340%; height: 260%; background: radial-gradient(closest-side, color-mix(in oklab, var(--c) 55%, transparent), color-mix(in oklab, var(--c) 16%, transparent) 45%, transparent 75%); opacity: calc(var(--glow) * .5); }
@@ -278,7 +280,7 @@ export function mountScene(root: HTMLElement) {
   const cv = root.querySelector<HTMLCanvasElement>(".kv-paint")!;
   const paint = (() => {
     const gl = cv.getContext("webgl", { antialias: false, alpha: false, premultipliedAlpha: false, powerPreference: "low-power" });
-    const api = { ok: false, draw: (_now: number, _cam: [number, number]) => {} };
+    const api = { ok: false, gl: false, draw: (_now: number, _cam: [number, number]) => {} };
     if (!gl) return api;
     const sh = (type: number, src: string) => {
       const o = gl.createShader(type)!;
@@ -297,6 +299,7 @@ export function mountScene(root: HTMLElement) {
       console.warn("Kuvend: the painting stays still (WebGL)", err);
       return api;
     }
+    api.gl = true;
     gl.useProgram(prog);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -320,7 +323,7 @@ export function mountScene(root: HTMLElement) {
         asp[i] = img.naturalWidth / img.naturalHeight;
         if (++loaded === TODS.length) {
           api.ok = true;
-          root.classList.add("kv-gl");
+          root.classList.add("kv-gl", "kv-shown");
         }
       };
       if (img.complete && img.naturalWidth) up();
@@ -350,6 +353,12 @@ export function mountScene(root: HTMLElement) {
     };
     return api;
   })();
+
+  // without WebGL the stills are the painting: the lanterns appear once one has loaded
+  if (!paint.gl) {
+    const show = () => root.classList.add("kv-shown");
+    stills.forEach((s) => (s.complete && s.naturalWidth ? show() : s.addEventListener("load", show, { once: true })));
+  }
 
   // ---------- light: motes, embers, the hand-over spark, rare swallows and shooting stars ----------
   let W = 0;
