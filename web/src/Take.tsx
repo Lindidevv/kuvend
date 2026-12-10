@@ -1,7 +1,8 @@
 import { AlertTriangle, ChevronRight, Ear, ExternalLink, Gavel, LoaderCircle, RotateCcw, RotateCw, ShieldAlert, Terminal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { AGENT_NAME, MODE_INFO, type Council, type FileChange, type Item, type Turn } from "./api";
+import { AGENT_NAME, MODE_INFO, type AgentId, type Council, type FileChange, type Item, type Turn } from "./api";
 import { renderMarkdown } from "./md";
+import { CouncilRoom, CrewBoard } from "./TeamView";
 import { AgentDot, Button, CAP, cx, Led, Meter } from "./ui";
 
 // Paths inside the project are shown relative to it.
@@ -83,7 +84,7 @@ function elapsed(t: Turn) {
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
 }
 
-// The council's debate on this take: where it stands, then the judge's decision and one tap to act on it.
+// The Roast room's debate on this take (the linked Agentic OS dashboard): where it stands, then the judge's decision and one tap to act on it.
 function CouncilCard({ council, agent, busy, onRefresh, onApply }: { council: Council; agent: Turn["agent"]; busy: string; onRefresh: () => void; onApply: () => void }) {
   const done = council.status === "done";
   const stopped = ["cancelled", "refused", "failed"].includes(council.status);
@@ -100,7 +101,7 @@ function CouncilCard({ council, agent, busy, onRefresh, onApply }: { council: Co
     <div className="plate flex flex-col gap-3 rounded-[18px] p-4 shadow-[inset_0_0_0_1px_rgb(241_180_90/0.3)]">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <Gavel className="h-4 w-4 text-warn" aria-hidden />
-        <span className="font-medium">The council</span>
+        <span className="font-medium">The Roast room</span>
         {!done && !stopped && (
           <span className="flex items-center gap-1.5 text-[13px] text-silk-2">
             <Led color="var(--color-warn)" blink /> {stage}
@@ -137,6 +138,8 @@ function CouncilCard({ council, agent, busy, onRefresh, onApply }: { council: Co
   );
 }
 
+const isPlan = (text: string) => /^\s*(```(json)?\s*)?\{/.test(text) || /"tasks"\s*:/.test(text);
+
 type Actions = {
   busy: string;
   councilLinked: boolean;
@@ -147,6 +150,8 @@ type Actions = {
   onRedo: () => void;
   onReview: () => void;
   onAllow: (allow: string[]) => void;
+  chatAgent: AgentId; // who the chat is with now
+  onCarryOut?: () => void; // act on this council's decision
   onOpenFile: (f: FileChange) => void;
   canReview: boolean;
 };
@@ -154,14 +159,20 @@ type Actions = {
 export function Take({ turn, cwd, delta, index, last, actions }: { turn: Turn; cwd: string; delta: string; index: number; last: boolean; actions: Actions }) {
   // Group consecutive tool calls so a long run of reads doesn't bury the answer.
   const blocks: ({ kind: "tools"; items: Extract<Item, { kind: "tool" }>[] } | Exclude<Item, { kind: "tool" }>)[] = [];
-  for (const it of turn.items) {
+  const running = turn.status === "running";
+  const { crew, room } = turn;
+  let board = 0; // the crew's board goes between the lead's planning and its checking
+  for (const [n, it] of turn.items.entries()) {
+    if (n === crew?.at) board = blocks.length;
     if (it.kind === "tool") {
       const prev = blocks.at(-1);
-      if (prev && prev.kind === "tools") prev.items.push(it);
+      if (prev && prev.kind === "tools" && n !== crew?.at) prev.items.push(it);
       else blocks.push({ kind: "tools", items: [it] });
-    } else blocks.push(it);
+    } else if (it.kind === "text" && (room || (crew && running && isPlan(it.text)))) continue; // drawn as the decision, or as the board
+    else blocks.push(it);
   }
-  const running = turn.status === "running";
+  if (crew?.at !== undefined && crew.at >= turn.items.length) board = blocks.length;
+  const words = crew && (crew.phase === "planning" || isPlan(delta)) ? "" : delta;
   const undone = !!turn.undone;
   const files = turn.files ?? [];
   const added = files.reduce((n, f) => n + f.added, 0);
@@ -182,7 +193,7 @@ export function Take({ turn, cwd, delta, index, last, actions }: { turn: Turn; c
         <header className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-silk-3">
           <AgentDot agent={turn.agent} />
           <span className="font-medium text-silk-2">{AGENT_NAME[turn.agent]}</span>
-          <span>{review ? "Second opinion" : MODE_INFO[turn.mode].label}</span>
+          <span>{review ? "Second opinion" : room ? "chairs a council" : crew ? `leads a crew of ${(crew.seats?.length ?? 2) - 1}` : MODE_INFO[turn.mode].label}</span>
           {running ? (
             <span className="text-dawn">Working {elapsed(turn)}</span>
           ) : (
@@ -200,8 +211,10 @@ export function Take({ turn, cwd, delta, index, last, actions }: { turn: Turn; c
         </header>
         {review && <p className="text-[14px] text-silk-2">{turn.prompt}</p>}
 
-        {blocks.length === 0 && running && !delta && <p className="shimmer text-[15px]">{AGENT_NAME[turn.agent]} is reading your project…</p>}
-        {blocks.map((b, i) => {
+        {room && <CouncilRoom room={room} running={running} agent={actions.chatAgent} busy={!!actions.busy} onCarryOut={last && !running ? actions.onCarryOut : undefined} />}
+        {blocks.length === 0 && running && !words && !room && !crew?.steps?.length && <p className="shimmer text-[15px]">{crew ? `${AGENT_NAME[turn.agent]} is splitting up the work…` : `${AGENT_NAME[turn.agent]} is reading your project…`}</p>}
+        {(crew ? [...blocks.slice(0, board), null, ...blocks.slice(board)] : blocks).map((b, i) => {
+          if (!b) return <CrewBoard key="crew" crew={crew!} running={running} startedAt={turn.startedAt} endedAt={turn.endedAt} />;
           if (b.kind === "tools") return <ToolGroup key={i} items={b.items} cwd={cwd} />;
           if (b.kind === "text") return <div key={i} className="prose-take" dangerouslySetInnerHTML={{ __html: renderMarkdown(b.text) }} />;
           if (b.kind === "error")
@@ -230,8 +243,8 @@ export function Take({ turn, cwd, delta, index, last, actions }: { turn: Turn; c
             </div>
           );
         })}
-        {running && delta && <div className="prose-take" dangerouslySetInnerHTML={{ __html: renderMarkdown(delta) }} />}
-        {running && (blocks.length > 0 || delta) && <Led color="var(--color-dawn)" blink label="Working" />}
+        {running && words && <div className="prose-take" dangerouslySetInnerHTML={{ __html: renderMarkdown(words) }} />}
+        {running && !room && (blocks.length > 0 || words) && <Led color="var(--color-dawn)" blink label="Working" />}
 
         {/* What actually changed on disk, measured from the checkpoints, not from what the agent said. */}
         {files.length > 0 && (
@@ -245,7 +258,7 @@ export function Take({ turn, cwd, delta, index, last, actions }: { turn: Turn; c
             <FileMeters files={files} onOpen={undone ? undefined : actions.onOpenFile} />
           </div>
         )}
-        {!running && turn.before && turn.after && files.length === 0 && !review && <p className="silk">No files changed.</p>}
+        {!running && turn.before && turn.after && files.length === 0 && !review && !room && <p className="silk">No files changed.</p>}
 
         {!running && turn.before && (files.length > 0 || undone) && (
           <div className="flex flex-wrap items-center gap-2">
@@ -263,7 +276,7 @@ export function Take({ turn, cwd, delta, index, last, actions }: { turn: Turn; c
                 </Button>
                 {!review && actions.councilLinked && !turn.council && (
                   <Button size="sm" tone="quiet" disabled={!!actions.busy} onClick={actions.onCouncil} icon={actions.busy === `council:${turn.id}` ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Gavel className="h-3.5 w-3.5" />}>
-                    Ask the council
+                    Ask the Roast room
                   </Button>
                 )}
                 {!review && actions.canReview && (

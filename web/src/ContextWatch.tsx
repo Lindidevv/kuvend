@@ -21,7 +21,7 @@ export function hitRate(u: Usage): number | null {
 }
 
 export function ContextWatch({ turns, agent, running, onCompact }: { turns: Turn[]; agent: AgentId; running: boolean; onCompact?: () => void }) {
-  const own = [...turns].reverse().filter((t) => t.usage && t.agent === agent && t.kind === "chat");
+  const own = [...turns].reverse().filter((t) => t.usage && t.agent === agent && (t.kind === "chat" || t.kind === "crew"));
   const turn = own[0];
   // A turn that didn't report the window (a /compact) keeps the one the agent reported before.
   // A turn that only read the cache keeps it warm for the TTL the agent reported when it wrote it.

@@ -101,6 +101,9 @@ test("each agent gets its own command line", () => {
   assert.deepEqual(agentArgs({ ...base, agent: "opencode", mode: "plan" }).args, ["run", "--format", "json", "--agent", "plan", "-m", "opencode/deepseek-v4.1-flash-free"], "DeepSeek V4.1 Flash unless another model is picked");
   assert.equal(agentArgs({ ...base, agent: "claude", mode: "edit" }).cmd, "claude");
   assert.equal(agentArgs({ ...base, agent: "codex", mode: "edit" }).stdin, "fix it");
+  // `codex exec resume` has no -s flag: it stops with "unexpected argument '-s'".
+  assert.deepEqual(agentArgs({ ...base, agent: "codex", mode: "edit", resume: SID }).args, ["exec", "resume", "--json", "--skip-git-repo-check", "-c", "sandbox_mode=workspace-write", SID, "-"]);
+  assert.deepEqual(agentArgs({ ...base, agent: "codex", mode: "plan", resume: SID }).args.slice(4, 6), ["-c", "sandbox_mode=read-only"]);
 });
 
 test("/review on Codex runs its own reviewer, on the uncommitted changes unless told otherwise", () => {

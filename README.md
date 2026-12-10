@@ -34,6 +34,12 @@ Keep the terminal window open while you work. `Ctrl+C` stops Kuvend and any app 
 
 **Run it.** Kuvend finds how your project starts (`npm run dev`, `python app.py`, …), installs packages if needed, shows the output and the address it serves on. When an error appears, *Send this error to the agent* passes the relevant lines along as the next message.
 
+**Crew.** Pick *Crew* in the message box and one agent leads: it splits your request into tasks, the others do them side by side in the project, and the lead checks the result before it answers. Every seat can be any model of any agent you have (Claude leading, Codex on code, DeepSeek on tests), and one undo takes the whole turn back.
+
+**Council.** Pick *Council* for a question instead of a change. The seats answer on their own, then read and answer each other, round by round, until the chair finds they agree; if they never do, the chair decides and says so. They read your project and change nothing. Crews and councils run several agents at once, so they use each one's plan faster.
+
+**GitHub repos.** The project picker lists your repos next to your folders. *Sign in to GitHub* gives you a code to type on GitHub's page, also for a Kuvend on your server; the GitHub CLI (`gh`) keeps the login.
+
 **Save safely.** *Check before saving* looks at what would be committed: API keys (OpenAI, Anthropic, GitHub, AWS, Google, Stripe, Slack), private keys, `.env` files, passwords in URLs, and large deletions. A key blocks the save until you've looked. The check reads a private snapshot, so it doesn't stage anything.
 
 **Safe copies.** Start a session on a safe copy and the agent works in a separate git worktree on its own branch. Your folder stays untouched until you *bring the copy back*, and a conflict is aborted rather than left half-merged.

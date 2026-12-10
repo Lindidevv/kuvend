@@ -310,6 +310,13 @@ Controls are small and tactile the way a console is: a filled cream key for the 
 - **Diff view:** one line per row. Added lines use `#bfe8c8` text on a green 9% fill, removed lines use `#f2b9ad` on a clip 10% fill, hunk headers sit on panel-2 in silk-3.
 - **Actions:** "Undo this take" (plain, small) and "Second listen from Codex" (quiet, small, shown when both channels are installed). Both sit on the take they act on.
 
+### Crew board and council
+- **Crew board:** one plate; a row per task with the maker's logo tile, its state, and a bar on a clock all rows share, so bars side by side ran at the same time.
+- **Council:** the logos stand on one line between the two ends of the disagreement and move as they argue. The verdict comes last, in the display serif, with a dawn rim: it's the only card that has one.
+
+### Daylight
+The painting follows the real sun. By day (`html[data-sky="bright"]`) `silk-2` and `silk-3` step up so greys stay readable through the glass; never hard-code those greys.
+
 ### Composer
 - **Box:** desk fill, 6px radius, rule-hi border. Focus shifts the border to silk-3 (no amber ring, because the inputs drop the outline). Text is 15px at 1.6 line height, placeholder in silk-3.
 - **Quick chips:** above the box, only when takes exist and nothing is recording. They are 4px-radius, rule-bordered, 13px silk-2 buttons, and they scroll sideways on narrow screens.

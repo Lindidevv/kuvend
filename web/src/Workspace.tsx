@@ -6,11 +6,12 @@ import { scene } from "./scene";
 import { useSlash } from "./SlashMenu";
 import { Monitor, type Tab } from "./Monitor";
 import { SendToServer } from "./Phone";
+import { Rounds, TeamBar, useTeam, WhoSwitch } from "./TeamBar";
 import { LedgerButton, type Sheet as SheetName } from "./Sidebar";
 import { Take } from "./Take";
 import { Button, cx, ModeSwitch, shortPath } from "./ui";
 import { AgentLogo } from "./marks";
-import { ModelMenu } from "./ModelMenu";
+import { ModelMenu, useModels } from "./ModelMenu";
 import { useSession } from "./useSession";
 
 
@@ -41,9 +42,8 @@ export function Workspace({ id, remote, state, onHome, refreshState, onNav, onRu
   const [menu, setMenu] = useState(false);
   const [sending, setSending] = useState(false);
   const [shown, setShown] = useState(WINDOW);
-  const [models, setModels] = useState<Partial<Record<AgentId, string>>>({});
-  const [suggest, setSuggest] = useState<Partial<Record<AgentId, string[]>>>({});
-  const [councilUrl, setCouncilUrl] = useState<string | null>(null);
+  const { chosen, lists, council: councilUrl, save: saveModel } = useModels(setActionError);
+  const team = useTeam(state);
   const [hint, setHint] = useState(() => {
     try {
       return localStorage.getItem(`kuvend.hint.${id}`) !== "seen";
@@ -53,20 +53,6 @@ export function Workspace({ id, remote, state, onHome, refreshState, onNav, onRu
   });
   const lane = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
-
-  useEffect(() => {
-    api<{ models: Partial<Record<AgentId, string>>; council?: string | null; suggestions?: Partial<Record<AgentId, string[]>> }>("/api/settings")
-      .then((s) => {
-        setModels(s.models ?? {});
-        setCouncilUrl(s.council ?? null);
-        setSuggest(s.suggestions ?? {});
-      })
-      .catch(() => {});
-  }, []);
-  const saveModel = (a: AgentId, value: string) =>
-    void api<{ models: Partial<Record<AgentId, string>> }>("/api/settings", { body: { models: { [a]: value.trim() } } })
-      .then((s) => setModels(s.models ?? {}))
-      .catch((e) => setActionError(e instanceof Error ? e.message : String(e)));
 
   const session = data?.session;
   const running = !!data?.running;
@@ -126,6 +112,18 @@ export function Workspace({ id, remote, state, onHome, refreshState, onNav, onRu
       setText("");
       void reload();
     });
+  // What's typed goes to whoever is chosen: one agent, the crew, or the council.
+  const submit = () => {
+    if (!text.trim() || running || busy === "send") return;
+    if (!team.body) return void send(text);
+    void act("send", async () => {
+      await api(`/api/sessions/${id}/send`, { body: { prompt: text, mode, team: team.body } });
+      setText("");
+      if (team.who === "crew") setAgent(team.seats[0].agent); // the lead carries the chat on
+      else team.setWho("solo"); // a council is called for one question
+      void reload();
+    });
+  };
 
   if (error && !data)
     return (
@@ -142,6 +140,7 @@ export function Workspace({ id, remote, state, onHome, refreshState, onNav, onRu
   const away = session.sentTo;
   const copy = session.mirrorOf && !session.mirrorOf.takenAt ? session.mirrorOf : null; // the server's copy of a laptop chat
   const hidden = Math.max(0, turns.length - shown);
+  const working = last?.kind === "crew" ? "The crew is working." : last?.kind === "council" ? "The council is arguing." : `${AGENT_NAME[session.agent]} is working.`;
   const dismissHint = () => {
     setHint(false);
     try {
@@ -320,6 +319,8 @@ export function Workspace({ id, remote, state, onHome, refreshState, onNav, onRu
                     onUndo: () => void act(`undo:${t.id}`, () => api(`/api/sessions/${id}/turns/${t.id}/undo`, { body: {} })),
                     onRedo: () => void act(`redo:${t.id}`, () => api(`/api/sessions/${id}/turns/${t.id}/redo`, { body: {} })),
                     onReview: () => void act(`review:${t.id}`, () => api(`/api/sessions/${id}/turns/${t.id}/review`, { body: {} })),
+                    chatAgent: agent,
+                    onCarryOut: t.room?.verdict && !away && !copy ? () => void send("Carry out what the council decided above. Check it against the project first, and tell me if something stands in the way.") : undefined,
                     onAllow: (allow) => void send("You're allowed to do that now. Go ahead and continue.", allow),
                     onOpenFile: (file) => {
                       if (!t.before || !t.after) return;
@@ -341,12 +342,12 @@ export function Workspace({ id, remote, state, onHome, refreshState, onNav, onRu
           className="pointer-events-none absolute inset-x-0 bottom-0 bg-[linear-gradient(180deg,transparent,rgb(7_8_12/0.85)_40%)] px-3 pt-10 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-8"
           onSubmit={(e) => {
             e.preventDefault();
-            if (text.trim() && !running) void send(text);
+            submit();
           }}
         >
           <div className="pointer-events-auto mx-auto flex max-w-[780px] flex-col gap-2.5">
             {/* Another agent picked: one press hands the chat over, and it carries on where this one stopped. */}
-            {!running && agent !== session.agent && turns.some((t) => t.kind === "chat") && (
+            {!running && team.who === "solo" && agent !== session.agent && turns.some((t) => t.kind === "chat" || t.kind === "crew") && (
               <div className="glass-quiet flex items-center gap-3 rounded-[18px] py-2 pr-2 pl-4">
                 <AgentLogo agent={agent} className="h-3.5 w-3.5" />
                 <p className="min-w-0 flex-1 text-[13px] leading-snug text-silk-2">
@@ -357,7 +358,8 @@ export function Workspace({ id, remote, state, onHome, refreshState, onNav, onRu
                 </Button>
               </div>
             )}
-            {!running && turns.length > 0 && (
+            {/* Follow-ups on a change; a council changed nothing. */}
+            {!running && turns.length > 0 && turns.at(-1)?.kind !== "council" && team.who === "solo" && (
               <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {QUICK.map((q) => (
                   <button key={q.label} type="button" disabled={!!busy} onClick={() => void send(q.prompt)} className="glass-quiet shrink-0 rounded-full px-3 py-1.5 text-[12.5px] text-silk-2 transition-colors hover:text-silk disabled:opacity-40">
@@ -368,8 +370,9 @@ export function Workspace({ id, remote, state, onHome, refreshState, onNav, onRu
             )}
             <div className="composer glass relative rounded-[24px]">
               {slash.menu}
+              <TeamBar team={team} chosen={chosen} lists={lists} />
               <label htmlFor="talkback" className="sr-only">
-                Message to {AGENT_NAME[agent]}
+                Message to {team.who === "solo" ? AGENT_NAME[agent] : `the ${team.who}`}
               </label>
               <textarea
                 id="talkback"
@@ -380,26 +383,27 @@ export function Workspace({ id, remote, state, onHome, refreshState, onNav, onRu
                   if (slash.onKey(e)) return;
                   if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !onPhone) {
                     e.preventDefault();
-                    if (text.trim() && !running) void send(text);
+                    submit();
                   }
                 }}
                 rows={Math.min(8, Math.max(1, text.split("\n").length))}
-                placeholder={running ? `${AGENT_NAME[session.agent]} is working. Type your next message.` : `Reply to ${AGENT_NAME[agent]}…`}
+                placeholder={running ? `${working} Type your next message.` : team.who === "crew" ? "What should the crew build?" : team.who === "council" ? "What should they settle?" : `Reply to ${AGENT_NAME[agent]}…`}
                 className="block max-h-[40dvh] w-full resize-none bg-transparent px-5 pt-4 pb-1 text-[16px] leading-relaxed outline-none placeholder:text-silk-3"
               />
               <div className="flex items-center gap-2 px-2.5 pb-2.5">
                 {/* On a phone the controls scroll sideways; the send button stays put. */}
                 <div className="-my-1 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                <div role="radiogroup" aria-label="Agent" className="inline-flex shrink-0 rounded-full bg-black/25 p-[3px] shadow-[inset_0_0_0_1px_rgb(255_255_255/0.07)]">
+                <WhoSwitch team={team} />
+                {team.who === "solo" && <div role="radiogroup" aria-label="Agent" className="inline-flex shrink-0 rounded-full bg-black/25 p-[3px] shadow-[inset_0_0_0_1px_rgb(255_255_255/0.07)]">
                   {AGENTS.map((a) => (
                     <button key={a} type="button" role="radio" aria-checked={agent === a} aria-label={AGENT_NAME[a]} disabled={!!state && !installed.includes(a)} onClick={() => setAgent(a)} className={cx("flex min-h-8 items-center gap-1.5 rounded-full px-2.5 text-[12.5px] font-medium transition-colors disabled:opacity-35", agent === a ? "bg-white/[0.12] text-silk" : "text-silk-3 hover:text-silk")}>
                       <AgentLogo agent={a} className="h-3.5 w-3.5" />
                       <span className="max-sm:hidden">{AGENT_SHORT[a]}</span>
                     </button>
                   ))}
-                </div>
-                <ModeSwitch value={mode} onChange={setMode} />
-                <ModelMenu agent={agent} value={models[agent] ?? ""} suggestions={suggest[agent] ?? []} onPick={(m) => saveModel(agent, m)} />
+                </div>}
+                {team.who === "council" ? <Rounds team={team} /> : <ModeSwitch value={mode} onChange={setMode} />}
+                {team.who === "solo" && <ModelMenu agent={agent} value={chosen[agent] ?? ""} lists={lists} onPick={saveModel} />}
                 </div>
                 {running ? (
                   <button type="button" aria-label="Stop" onClick={() => void act("stop", () => api(`/api/sessions/${id}/stop`, { body: {} }))} className="ml-auto grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/[0.1] text-silk shadow-[inset_0_0_0_1px_rgb(255_255_255/0.15)] transition-transform active:scale-95">
@@ -428,7 +432,7 @@ export function Workspace({ id, remote, state, onHome, refreshState, onNav, onRu
       </aside>
 
       {sending && <SendToServer session={id} onClose={() => setSending(false)} onSent={() => void reload().then(refreshState)} />}
-      {running && <span className="sr-only" role="status">{AGENT_NAME[session.agent]} is working</span>}
+      {running && <span className="sr-only" role="status">{working}</span>}
     </div>
   );
 }

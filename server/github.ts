@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { git } from "./git.js";
-import { run } from "./proc.js";
+import { killTree, run, start } from "./proc.js";
 import { recentProjects, rememberProject } from "./store.js";
 
 // Work in a GitHub repo instead of a folder: list your repos through the GitHub CLI (its own login, never
@@ -27,7 +27,10 @@ export function parseRepo(input: unknown): string | null {
 export const reposRoot = () => process.env.KUVEND_REPOS ?? path.join(os.homedir(), "projects", "github");
 // Tests point this at a folder of bare repos; real use clones from github.com.
 const cloneBase = () => process.env.KUVEND_GITHUB_URL ?? "https://github.com";
+// "none" means no GitHub CLI; a script path stands in for it.
 const ghOff = () => process.env.KUVEND_GH === "none";
+const ghCmd = (args: string[]): [string, string[]] => (process.env.KUVEND_GH ? [process.execPath, [process.env.KUVEND_GH, ...args]] : ["gh", args]);
+const gh = (args: string[], opts: Parameters<typeof run>[2] = {}) => run(...ghCmd(args), opts);
 
 // The GitHub repo a folder's origin points at, if any.
 export async function remoteSlug(dir: string): Promise<string | null> {
@@ -74,7 +77,7 @@ export async function listRepos(fresh = false) {
   if (ghOff()) value = { signedIn: false, why: "missing", repos: [] };
   else {
     // Every repo you own, collaborate on or reach through an org, most recently pushed first.
-    const r = await run("gh", ["api", "user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member"], { timeoutMs: 30_000 });
+    const r = await gh(["api", "user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member"], { timeoutMs: 30_000 });
     if (!r.ok) value = { signedIn: false, why: /not found|ENOENT|not recognized/i.test(r.err) ? "missing" : "signed-out", repos: [] };
     else {
       let rows: Record<string, unknown>[] = [];
@@ -107,6 +110,48 @@ export async function listRepos(fresh = false) {
   return value;
 }
 
+// Signing in happens on github.com: gh gives a one-time code, you type it there, and gh keeps the login.
+// Kuvend only passes the code to your screen, so it never sees a password or a token.
+export type Login = { state: "idle" | "done" } | { state: "waiting"; code: string; url: string } | { state: "failed"; error: string };
+let signIn: Login = { state: "idle" };
+let starting: Promise<Login> | null = null;
+export const loginState = () => signIn;
+
+export function login(): Promise<Login> {
+  if (signIn.state === "waiting") return Promise.resolve(signIn);
+  return (starting ??= beginLogin().finally(() => (starting = null)));
+}
+
+function beginLogin(): Promise<Login> {
+  return new Promise((resolve) => {
+    const settle = (v: Login) => {
+      signIn = v;
+      resolve(v);
+    };
+    if (ghOff()) return settle({ state: "failed", error: "The GitHub CLI isn't installed on this computer." });
+    // GH_BROWSER: the page shows the link itself, so nothing pops up on a computer you may not be sitting at.
+    const child = start(...ghCmd(["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web"]), { env: { ...process.env, GH_BROWSER: "echo" }, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    const timer = setTimeout(() => killTree(child), 15 * 60_000); // GitHub's codes last 15 minutes
+    const read = (d: Buffer) => {
+      out += d.toString("utf8");
+      const code = out.match(/\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/)?.[0];
+      const url = out.match(/https:\/\/github\.com\/login\/device\b/)?.[0];
+      if (code && url && signIn.state !== "waiting") settle({ state: "waiting", code, url });
+    };
+    child.stdout?.on("data", read);
+    child.stderr?.on("data", read);
+    child.on("error", (e) => (clearTimeout(timer), settle({ state: "failed", error: /ENOENT/.test(String(e)) ? "The GitHub CLI isn't installed on this computer." : String(e) })));
+    child.on("close", async (code) => {
+      clearTimeout(timer);
+      if (code !== 0) return settle({ state: "failed", error: signIn.state === "waiting" ? "The code ran out or was refused. Get a new one and try again." : out.trim().split("\n").pop()?.slice(0, 300) || "GitHub sign-in didn't start." });
+      await gh(["auth", "setup-git"], { timeoutMs: 15_000 }); // so git itself can clone and push private repos
+      cache = null;
+      settle({ state: "done" });
+    });
+  });
+}
+
 // The folder to work in for a repo: a clone this computer already has, or a fresh one under reposRoot().
 export async function openRepo(input: unknown): Promise<{ dir: string; cloned: boolean }> {
   const slug = parseRepo(input);
@@ -122,7 +167,7 @@ export async function openRepo(input: unknown): Promise<{ dir: string; cloned: b
   fs.mkdirSync(path.dirname(dir), { recursive: true });
   // Blobless: the whole history, file contents fetched as they're needed. Small and quick, and git works as usual.
   const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
-  let r = ghOff() ? { ok: false, out: "", err: "" } : await run("gh", ["repo", "clone", slug, dir, "--", "--filter=blob:none"], { env, timeoutMs: 600_000 });
+  let r = ghOff() ? { ok: false, out: "", err: "" } : await gh(["repo", "clone", slug, dir, "--", "--filter=blob:none"], { env, timeoutMs: 600_000 });
   if (!r.ok) {
     fs.rmSync(dir, { recursive: true, force: true });
     r = await run("git", ["clone", "--filter=blob:none", `${cloneBase()}/${slug}.git`, dir], { env, timeoutMs: 600_000 });
@@ -130,7 +175,7 @@ export async function openRepo(input: unknown): Promise<{ dir: string; cloned: b
   if (!r.ok) {
     fs.rmSync(dir, { recursive: true, force: true });
     const why = r.err.trim().split("\n").pop() ?? "";
-    throw new Error(/not found|could not read|authentication|denied/i.test(why) ? `Couldn't reach ${slug}. If it's private, sign in to GitHub on this computer: gh auth login` : `Cloning ${slug} failed. ${why}`.trim());
+    throw new Error(/not found|could not read|authentication|denied/i.test(why) ? `Couldn't reach ${slug}. If it's private, sign in to GitHub first (the repo list has a button for it).` : `Cloning ${slug} failed. ${why}`.trim());
   }
   cache = null;
   rememberProject(dir);

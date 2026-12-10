@@ -20,7 +20,8 @@ import { checkDiff } from "./safety.js";
 import * as sync from "./sync.js";
 import * as syncpush from "./syncpush.js";
 import * as sessions from "./sessions.js";
-import { AGENTS, accessToken, deleteSession, listSessions, readPeers, readSession, readSettings, recentProjects, saveSettings, writePeers, type AgentId, type Mode } from "./store.js";
+import * as team from "./team.js";
+import { AGENTS, MODEL_RE, accessToken, deleteSession, listSessions, readPeers, readSession, readSettings, recentProjects, saveSettings, writePeers, type AgentId, type Mode, type Seat, type TeamKind } from "./store.js";
 
 // Kuvend's local server. It listens on 127.0.0.1, and every request must carry the install's token and
 // come from Kuvend's own page: a website you visit can't reach your agents through it. When phone access
@@ -425,6 +426,8 @@ route("GET", "/api/project/icon", async (_r, _m, url) => {
 
 // ---------- GitHub repos ----------
 route("GET", "/api/github/repos", async (_r, _m, url) => github.listRepos(url.searchParams.get("fresh") === "1"));
+route("GET", "/api/github/login", async () => github.loginState());
+route("POST", "/api/github/login", async () => github.login());
 route("POST", "/api/github/open", async (req) => {
   try {
     const { dir, cloned } = await github.openRepo((await body(req)).repo);
@@ -447,15 +450,40 @@ route("POST", "/api/project/notes", async (req) => {
   return readNotes(dir);
 });
 
+// A message for several agents at once: a crew (a lead and the agents it hands work to) or a council (a chair
+// and the agents that argue). The first seat leads.
+const MAX_SEATS = 7;
+type Team = { kind: TeamKind; seats: Seat[]; rounds?: number };
+function teamOf(v: unknown): Team | undefined {
+  if (v === undefined || v === null) return undefined;
+  const t = v as Record<string, unknown>;
+  if (t.kind !== "crew" && t.kind !== "council") throw new HttpError(400, "A team is either a crew or a council.");
+  if (!Array.isArray(t.seats) || t.seats.length > MAX_SEATS) throw new HttpError(400, `A team has at most ${MAX_SEATS} agents.`);
+  const seats = t.seats.map((x): Seat => {
+    const agent = agentOf(x?.agent);
+    if (!agent) throw new HttpError(400, "One of the agents in this team isn't one Kuvend knows.");
+    const model = str(x.model, 101).trim();
+    if (model && !MODEL_RE.test(model)) throw new HttpError(400, "That doesn't look like a model name.");
+    return { agent, model: model || undefined, role: str(x.role, 200).replace(/\s+/g, " ").trim() || undefined };
+  });
+  if (t.kind === "crew" && seats.length < 2) throw new HttpError(400, "A crew needs a lead and at least one more agent.");
+  if (t.kind === "council" && seats.length < 3) throw new HttpError(400, "A council needs a chair and at least two agents to argue.");
+  return { kind: t.kind, seats, rounds: typeof t.rounds === "number" && Number.isFinite(t.rounds) ? t.rounds : undefined };
+}
+const sendTeam = (id: string, prompt: string, t: Team, mode?: Mode) => (t.kind === "crew" ? team.startCrew(id, { prompt, seats: t.seats, mode }) : team.startCouncil(id, { prompt, seats: t.seats, rounds: t.rounds }));
+
 route("POST", "/api/sessions", async (req) => {
   const b = await body(req);
+  const t = teamOf(b.team);
   const s = await sessions.createSession({ project: folder(b.project), agent: agentOf(b.agent) ?? "claude", mode: modeOf(b.mode) ?? "edit", model: str(b.model, 100), title: str(b.title, 200), safeCopy: b.safeCopy === true });
-  if (str(b.prompt).trim()) await sessions.send(s.id, { prompt: str(b.prompt) });
+  if (t && str(b.prompt).trim()) await sendTeam(s.id, str(b.prompt), t);
+  else if (str(b.prompt).trim()) await sessions.send(s.id, { prompt: str(b.prompt) });
   return readSession(s.id);
 });
 
 route("GET", "/api/sessions/(s[a-z0-9]+)", async (_r, m) => {
   const s = session(m[1]);
+  sessions.settle(s);
   return { session: s, running: sessions.isRunning(s.id), delta: sessions.liveDelta(s.id), run: runState(s.id), project: await inspect(s.cwd).catch(() => null) };
 });
 
@@ -469,6 +497,8 @@ route("DELETE", "/api/sessions/(s[a-z0-9]+)", async (_r, m) => {
 
 route("POST", "/api/sessions/(s[a-z0-9]+)/send", async (req, m) => {
   const b = await body(req);
+  const t = teamOf(b.team);
+  if (t) return sendTeam(m[1], str(b.prompt), t, modeOf(b.mode));
   const allow = Array.isArray(b.allow) ? b.allow.filter((x): x is string => typeof x === "string" && x.length < 400) : undefined;
   return sessions.send(m[1], { prompt: str(b.prompt), agent: agentOf(b.agent), mode: modeOf(b.mode), model: typeof b.model === "string" ? str(b.model, 100) : undefined, allow });
 });

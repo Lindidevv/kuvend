@@ -70,7 +70,10 @@ function claudeArgs(o: TurnOptions) {
 }
 
 function codexArgs(o: TurnOptions) {
-  const flags = ["--json", "--skip-git-repo-check", ...CODEX_MODE[o.mode], ...(o.model ? ["-m", o.model] : [])];
+  // `codex exec resume` doesn't take -s, only the setting behind it.
+  const [flag, sandbox] = CODEX_MODE[o.mode];
+  const mode = o.resume && flag === "-s" ? ["-c", `sandbox_mode=${sandbox}`] : CODEX_MODE[o.mode];
+  const flags = ["--json", "--skip-git-repo-check", ...mode, ...(o.model ? ["-m", o.model] : [])];
   return o.resume ? ["exec", "resume", ...flags, o.resume, "-"] : ["exec", ...flags, "-"];
 }
 
@@ -259,7 +262,7 @@ export function runTurn(o: TurnOptions): TurnHandle {
   let stopped = false;
   const done = new Promise<{ ok: boolean; costUsd?: number; error?: string }>((resolve) => {
     try {
-      child = start(cmd, args, { cwd: o.cwd, env: { ...process.env, KUVEND: "1" }, stdio: ["pipe", "pipe", "pipe"] });
+      child = start(cmd, args, { cwd: o.cwd, env: { ...process.env, PWD: o.cwd, KUVEND: "1" }, stdio: ["pipe", "pipe", "pipe"] }); // OpenCode works in $PWD, not in cwd
     } catch (e) {
       resolve({ ok: false, error: `Couldn't start ${cmd}: ${e instanceof Error ? e.message : e}` });
       return;
@@ -345,11 +348,11 @@ function staticSuggestions(): Record<AgentId, string[]> {
     const file = path.join(process.env.CODEX_HOME ?? path.join(os.homedir(), ".codex"), "models_cache.json");
     const raw = JSON.parse(fs.readFileSync(file, "utf8"));
     const list = Array.isArray(raw) ? raw : Array.isArray(raw?.models) ? raw.models : [];
-    codex = list.filter((m: any) => typeof m?.slug === "string" && m.visibility !== "hide").map((m: any) => m.slug).slice(0, 12);
+    codex = list.filter((m: any) => typeof m?.slug === "string" && m.visibility !== "hide").map((m: any) => m.slug);
   } catch {
     /* no cache yet: Codex fills it on first run */
   }
-  return { claude: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "opus", "sonnet", "haiku"], codex, opencode: [OPENCODE_MODEL, "opencode/deepseek-v4.1-flash", "opencode/deepseek-v4-pro"] };
+  return { claude: ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "opus", "sonnet", "haiku"], codex, opencode: [OPENCODE_MODEL, "opencode/deepseek-v4.1-flash", "opencode/deepseek-v4-pro"] };
 }
 
 // Which agents are installed, their versions, and whether they're signed in here, for the launch screen.

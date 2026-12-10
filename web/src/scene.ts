@@ -1,4 +1,5 @@
 import { AGENTS, AGENT_SHORT, type AgentId } from "./api";
+import { holdUntil, hourOf } from "./clock";
 
 // The wall: a painted rooftop terrace above an old town, the room Kuvend lives in. The four paintings
 // (morning, afternoon, evening, night) are drawn by one WebGL shader that keeps them alive: the camera
@@ -17,18 +18,6 @@ const LANTERN: Record<AgentId, [number, number]> = { claude: [0.237, 0.768], cod
 const ASPECT = 1344 / 768;
 const FX = 0.44;
 const FY = 0.62;
-// Hours of the real clock mapped onto the four paintings; dawn borrows the evening and golden ones.
-const CLOCK: [number, number][] = [[0, 3], [4, 3], [5.5, 2], [6.3, 1], [7.5, 0], [11, 0], [14, 1], [17, 1.3], [19, 2], [21, 3], [24, 3]];
-
-export function clockHour(d = new Date()) {
-  const h = d.getHours() + d.getMinutes() / 60;
-  for (let i = 1; i < CLOCK.length; i++) {
-    const [h0, p0] = CLOCK[i - 1];
-    const [h1, p1] = CLOCK[i];
-    if (h <= h1) return p0 + ((p1 - p0) * (h - h0)) / (h1 - h0);
-  }
-  return 3;
-}
 
 type Status = { picked: AgentId | null; working: AgentId | null; owner: AgentId | null; dim: boolean; labels: boolean };
 type Listener = (s: { hour: number; tod: Tod; live: boolean }) => void;
@@ -44,19 +33,21 @@ let tod: Tod = "night";
 const listeners = new Set<Listener>();
 let mounted: { refresh: () => void; spark: (a: AgentId, b: AgentId) => void } | null = null;
 
+// An hour picked by hand, kept as "hour@until"; once that passes the painting follows the clock again.
+let until = 0;
 function readSaved() {
   try {
-    const v = localStorage.getItem(KEY);
-    const n = v === null || v === "live" ? NaN : Number.parseFloat(v);
-    if (Number.isFinite(n) && n >= 0 && n <= 3) {
+    const [v, t] = (localStorage.getItem(KEY) ?? "").split("@").map(Number.parseFloat);
+    if (v >= 0 && v <= 3 && t > Date.now()) {
       live = false;
-      return n;
+      until = t;
+      return v;
     }
   } catch {
     /* storage can be off */
   }
   live = true;
-  return clockHour();
+  return hourOf();
 }
 hour = shown = readSaved();
 tod = TODS[Math.round(hour)];
@@ -74,14 +65,19 @@ export const scene = {
   /** A number from 0 (morning) to 3 (night), or "live" to follow the clock. */
   setHour(v: number | "live", instant = false) {
     live = v === "live";
-    hour = Math.max(0, Math.min(3, v === "live" ? clockHour() : v));
+    hour = Math.max(0, Math.min(3, v === "live" ? hourOf() : v));
+    until = live ? 0 : holdUntil(Date.now());
     if (instant || reduce) shown = hour;
     try {
-      localStorage.setItem(KEY, live ? "live" : String(hour));
+      localStorage.setItem(KEY, live ? "live" : `${hour}@${until}`);
     } catch {
       /* storage can be off */
     }
     emit();
+  },
+  /** Called every minute and when the page wakes: move with the clock, unless an hour is still held. */
+  tick() {
+    if (live || Date.now() >= until) this.setHour("live");
   },
   get: () => ({ hour, tod, live }),
   subscribe(l: Listener) {
@@ -252,6 +248,7 @@ export function mountScene(root: HTMLElement) {
     const t = TODS[Math.round(q)];
     const glow = { morning: 0.55, afternoon: 0.6, evening: 0.9, night: 1 }[t];
     root.style.setProperty("--glow", String(glow));
+    document.documentElement.dataset.sky = t === "morning" || t === "afternoon" ? "bright" : "dark"; // greys lift over daylight
     // the app is dark glass with light text, so bright skies get a deeper veil
     const k = { morning: 0.5, afternoon: 0.5, evening: 0.3, night: 0.18 }[t];
     scrim.style.background = status.dim
@@ -556,9 +553,9 @@ export function mountScene(root: HTMLElement) {
 
   const onResize = () => (sizeFx(), layout());
   const onVis = () => {
-    if (document.visibilityState === "visible" && live) scene.setHour("live");
+    if (document.visibilityState === "visible") scene.tick();
   };
-  const clock = setInterval(() => live && scene.setHour("live"), 60_000);
+  const clock = setInterval(() => scene.tick(), 60_000);
   addEventListener("resize", onResize);
   addEventListener("pointermove", onMove);
   document.addEventListener("visibilitychange", onVis);

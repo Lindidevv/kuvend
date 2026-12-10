@@ -17,7 +17,7 @@ export type FileChange = { path: string; status: string; added: number; removed:
 
 export type Turn = {
   id: string;
-  kind: "chat" | "review";
+  kind: "chat" | "review" | "crew" | "council";
   agent: AgentId;
   mode: Mode;
   prompt: string;
@@ -32,7 +32,38 @@ export type Turn = {
   costUsd?: number;
   usage?: Usage;
   council?: Council;
+  crew?: Crew;
+  room?: Room;
 };
+
+// One place at the table: a CLI, the model it runs, and what it's there for. In a team the first seat leads
+// (a crew's lead, a council's chair) and the rest do the work or the arguing.
+export type Seat = { agent: AgentId; model?: string; role?: string };
+export type TeamKind = "crew" | "council";
+
+// A crew: the lead splits the request into steps, the others do them side by side, the lead checks the lot.
+export type CrewStep = {
+  id: string;
+  title: string;
+  seat: number; // index into seats
+  brief: string;
+  after: string[]; // steps that must finish first
+  files: string[]; // what it plans to touch
+  status: "waiting" | "running" | "done" | "failed" | "skipped";
+  startedAt?: string;
+  endedAt?: string;
+  items: Item[];
+  report?: string;
+  error?: string;
+};
+export type Crew = { seats: Seat[]; phase: "planning" | "working" | "checking" | "done"; steps: CrewStep[]; at?: number }; // at: how many of the turn's items came before the first plan
+
+// A council: the seats argue in rounds until the chair finds they agree, then the chair writes the decision.
+export type Voice = { status: "running" | "done" | "failed"; position?: string; confidence?: number | null; text?: string; changed?: boolean; challenges?: { seat: number; claim: string; why: string }[]; error?: string; startedAt: string; endedAt?: string };
+export type Ruling = { agreement: number; poles: [string, string]; stances: number[]; open: { topic: string; blocking: boolean }[]; note?: string };
+export type Round = { answers: Voice[]; ruling?: Ruling }; // answers[i] and stances[i] belong to seats[i + 1]
+export type Verdict = { agreed: boolean; decision: string; why: string; next: string[]; dissent: string[]; confidence: number | null };
+export type Room = { seats: Seat[]; maxRounds: number; phase: "debating" | "judging" | "verdict" | "done"; rounds: Round[]; verdict?: Verdict };
 
 export type Council = {
   roomId: string;

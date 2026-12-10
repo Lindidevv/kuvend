@@ -30,7 +30,7 @@ export type FileChange = { path: string; status: string; added: number; removed:
 
 export type Turn = {
   id: string;
-  kind: "chat" | "review";
+  kind: "chat" | "review" | "crew" | "council";
   agent: AgentId;
   mode: Mode;
   prompt: string;
@@ -45,7 +45,38 @@ export type Turn = {
   costUsd?: number;
   usage?: Usage;
   council?: Council; // the take was put before an Agentic OS Roast room
+  crew?: Crew;
+  room?: Room;
 };
+
+// One place at the table: a CLI, the model it runs, and what it's there for. In a team the first seat leads
+// (a crew's lead, a council's chair) and the rest do the work or the arguing.
+export type Seat = { agent: AgentId; model?: string; role?: string };
+export type TeamKind = "crew" | "council";
+
+// A crew: the lead splits the request into steps, the others do them side by side, the lead checks the lot.
+export type CrewStep = {
+  id: string;
+  title: string;
+  seat: number; // index into seats
+  brief: string;
+  after: string[]; // steps that must finish first
+  files: string[]; // what it plans to touch
+  status: "waiting" | "running" | "done" | "failed" | "skipped";
+  startedAt?: string;
+  endedAt?: string;
+  items: Item[];
+  report?: string;
+  error?: string;
+};
+export type Crew = { seats: Seat[]; phase: "planning" | "working" | "checking" | "done"; steps: CrewStep[]; at?: number }; // at: how many of the turn's items came before the first plan
+
+// A council: the seats argue in rounds until the chair finds they agree, then the chair writes the decision.
+export type Voice = { status: "running" | "done" | "failed"; position?: string; confidence?: number | null; text?: string; changed?: boolean; challenges?: { seat: number; claim: string; why: string }[]; error?: string; startedAt: string; endedAt?: string };
+export type Ruling = { agreement: number; poles: [string, string]; stances: number[]; open: { topic: string; blocking: boolean }[]; note?: string };
+export type Round = { answers: Voice[]; ruling?: Ruling }; // answers[i] and stances[i] belong to seats[i + 1]
+export type Verdict = { agreed: boolean; decision: string; why: string; next: string[]; dissent: string[]; confidence: number | null };
+export type Room = { seats: Seat[]; maxRounds: number; phase: "debating" | "judging" | "verdict" | "done"; rounds: Round[]; verdict?: Verdict };
 
 export type Council = {
   roomId: string;
@@ -124,11 +155,12 @@ export function deleteSession(id: string) {
 // Settings that apply to every session: which model each agent uses (blank = the CLI's own default).
 export type Settings = { models: Partial<Record<AgentId, string>>; council?: { url: string; code: string } };
 const settingsFile = () => path.join(home(), "settings.json");
-const MODEL_RE = /^[\w.:/-]{1,80}$/;
+// Never starts with a dash, so a model name can't pass for a command-line flag.
+export const MODEL_RE = /^\w[\w.:/~[\]-]{0,99}$/;
 export function readSettings(): Settings {
   try {
     const v = JSON.parse(fs.readFileSync(settingsFile(), "utf8"));
-    const models = Object.fromEntries(Object.entries(v?.models ?? {}).filter(([k, m]) => (k === "claude" || k === "codex") && typeof m === "string" && MODEL_RE.test(m)));
+    const models = Object.fromEntries(Object.entries(v?.models ?? {}).filter(([k, m]) => AGENTS.includes(k as AgentId) && typeof m === "string" && MODEL_RE.test(m)));
     const c = v?.council;
     const council = c && typeof c.url === "string" && typeof c.code === "string" ? { url: c.url, code: c.code } : undefined;
     return { models, council };

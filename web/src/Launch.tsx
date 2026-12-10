@@ -3,7 +3,11 @@ import { siGithub } from "simple-icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AGENTS, AGENT_NAME, AGENT_SHORT, api, onPhone, type AgentId, type AppState, type Chat, type Mode, type Project, type Repo, type Session } from "./api";
 import { LedgerButton, openChat, useChats, type Sheet as SheetName } from "./Sidebar";
-import { scene, type Tod } from "./scene";
+import { greetingAt, type Greeting as Hour } from "./clock";
+import { GithubSignIn } from "./GithubSignIn";
+import { ModelMenu, useModels } from "./ModelMenu";
+import { scene } from "./scene";
+import { Rounds, TeamBar, useTeam, WhoSwitch } from "./TeamBar";
 import { useSlash } from "./SlashMenu";
 import { ago, Button, CAP, cx, Led, ModeSwitch, Sheet, shortPath } from "./ui";
 import { AgentLogo, ChatTile } from "./marks";
@@ -35,10 +39,11 @@ export function CopyLine({ text }: { text: string }) {
   );
 }
 
-const GREETING: Record<Tod, string> = { morning: "Good morning.", afternoon: "Good afternoon.", evening: "Good evening.", night: "The lanterns are lit." };
-const HOURS: { label: string; v: number | "live" }[] = [{ label: "Now", v: "live" }, { label: "Morning", v: 0 }, { label: "Afternoon", v: 1 }, { label: "Evening", v: 2 }, { label: "Night", v: 3 }];
+const GREETING: Record<Hour, string> = { morning: "Good morning.", afternoon: "Good afternoon.", evening: "Good evening.", night: "The lanterns are lit." };
+const HOURS: { label: string; v: number | "live" }[] = [{ label: "Auto", v: "live" }, { label: "Morning", v: 0 }, { label: "Afternoon", v: 1 }, { label: "Evening", v: 2 }, { label: "Night", v: 3 }];
 
-// The painting follows the clock; this lets you hold it at another hour (on wide screens, where it is seen).
+// The painting follows the real day by itself; this holds it at another hour for a while (on wide screens,
+// where it is seen).
 function HourDial() {
   const [now, setNow] = useState(scene.get());
   useEffect(() => scene.subscribe(setNow), []);
@@ -58,8 +63,11 @@ function HourDial() {
 
 // The greeting writes itself in, word by word, and again whenever the hour changes.
 function Greeting() {
-  const [tod, setTod] = useState(scene.get().tod);
-  useEffect(() => scene.subscribe((s) => setTod(s.tod)), []);
+  const [tod, setTod] = useState(() => greetingAt());
+  useEffect(() => {
+    const t = setInterval(() => setTod(greetingAt()), 60_000);
+    return () => clearInterval(t);
+  }, []);
   return (
     <p key={tod} className="text-[14px] text-dawn/90">
       {GREETING[tod].split(" ").map((w, i) => (
@@ -83,15 +91,15 @@ function GithubMark({ className }: { className?: string }) {
 
 // Your GitHub repos: the ones you own, collaborate on or reach through an org, newest push first. Picking
 // one opens a clone this computer already has, or clones it once.
-function RepoList({ onOpen, busy }: { onOpen: (slug: string) => void; busy: string }) {
+function RepoList({ onOpen, busy, machine }: { onOpen: (slug: string) => void; busy: string; machine?: string }) {
   const [list, setList] = useState<{ signedIn: boolean; why?: string; repos: Repo[] } | null>(null);
   const [q, setQ] = useState("");
   const [failed, setFailed] = useState("");
-  useEffect(() => {
-    api<{ signedIn: boolean; why?: string; repos: Repo[] }>("/api/github/repos")
+  const load = () =>
+    void api<{ signedIn: boolean; why?: string; repos: Repo[] }>("/api/github/repos")
       .then((r) => setList({ signedIn: r?.signedIn === true, why: r?.why, repos: Array.isArray(r?.repos) ? r.repos : [] }))
       .catch((e) => setFailed(e instanceof Error ? e.message : String(e)));
-  }, []);
+  useEffect(load, []);
   const needle = q.trim().toLowerCase();
   const shown = (list?.repos ?? []).filter((r) => !needle || r.slug.toLowerCase().includes(needle) || r.description.toLowerCase().includes(needle)).slice(0, 60);
   const typedSlug = (() => {
@@ -132,18 +140,8 @@ function RepoList({ onOpen, busy }: { onOpen: (slug: string) => void; busy: stri
         ))}
         {list?.signedIn && shown.length === 0 && !typedSlug && <li className="px-3 py-3 text-[13px] text-silk-3">No repo matches "{q.trim()}".</li>}
       </ul>
-      {(failed || (list && !list.signedIn)) && (
-        <p className="px-2.5 pt-2 pb-1 text-[12.5px] leading-relaxed text-silk-3">
-          {failed ||
-            (list?.why === "missing" ? (
-              <>Install the GitHub CLI on this computer to see your repos here. You can still paste a public repo above.</>
-            ) : (
-              <>
-                Sign in to GitHub on this computer to see your repos: <span className="font-mono text-silk-2">gh auth login</span>. You can still paste a public repo above.
-              </>
-            ))}
-        </p>
-      )}
+      {list && !list.signedIn && list.why !== "missing" && <GithubSignIn machine={machine} onDone={load} />}
+      {(failed || list?.why === "missing") && <p className="px-2.5 pt-2 pb-1 text-[12.5px] leading-relaxed text-silk-3">{failed || "Install the GitHub CLI on this computer to see your repos here. You can still paste a public repo above."}</p>}
     </div>
   );
 }
@@ -165,7 +163,7 @@ function RepoRow({ repo: r, busy, onOpen }: { repo: Repo; busy: string; onOpen: 
   );
 }
 
-function ProjectPicker({ projects, value, onPick, onError }: { projects: Project[]; value: Project | null; onPick: (p: Project) => void; onError: (e: string) => void }) {
+function ProjectPicker({ projects, value, onPick, onError, machine }: { machine?: string; projects: Project[]; value: Project | null; onPick: (p: Project) => void; onError: (e: string) => void }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<"folders" | "github">("folders");
   const [typed, setTyped] = useState("");
@@ -215,7 +213,7 @@ function ProjectPicker({ projects, value, onPick, onError }: { projects: Project
             ))}
           </div>
           {tab === "github" ? (
-            <RepoList onOpen={openRepo} busy={busy} />
+            <RepoList onOpen={openRepo} busy={busy} machine={machine} />
           ) : (
             <>
               {!onPhone && (
@@ -306,6 +304,8 @@ export function Launch({ state, onOpen, initialProject, onNav, onSheet }: { stat
   const { chats } = useChats();
   const who = agent ?? firstReady;
   const slash = useSlash(who, prompt, setPrompt);
+  const { chosen, lists, save: saveModel } = useModels(setError);
+  const team = useTeam(state);
   useEffect(() => scene.set({ picked: who, working: null, owner: null }), [who]);
 
   useEffect(() => {
@@ -325,10 +325,11 @@ export function Launch({ state, onOpen, initialProject, onNav, onSheet }: { stat
 
   async function start() {
     if (!project) return setError("Choose a project first.");
+    if (team.body && !prompt.trim()) return setError(team.who === "crew" ? "Tell the crew what to build." : "Give the council a question.");
     setBusy("start");
     setError("");
     try {
-      onOpen((await api<Session>("/api/sessions", { body: { project: project.path, agent: who, mode, safeCopy, prompt } })).id);
+      onOpen((await api<Session>("/api/sessions", { body: { project: project.path, agent: team.who === "crew" ? team.seats[0].agent : who, mode, safeCopy, prompt, team: team.body } })).id);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setBusy("");
@@ -367,8 +368,9 @@ export function Launch({ state, onOpen, initialProject, onNav, onSheet }: { stat
           }}
         >
           {slash.menu}
+          <TeamBar team={team} chosen={chosen} lists={lists} />
           <label htmlFor="first" className="sr-only">
-            What you want {AGENT_NAME[who]} to do
+            {team.who === "council" ? "What the council should settle" : `What you want ${team.who === "crew" ? "the crew" : AGENT_NAME[who]} to do`}
           </label>
           <textarea
             id="first"
@@ -382,20 +384,22 @@ export function Launch({ state, onOpen, initialProject, onNav, onSheet }: { stat
               }
             }}
             rows={3}
-            placeholder={`Describe it to ${AGENT_NAME[who]}. A page, a fix, a whole app.`}
+            placeholder={team.who === "crew" ? "Describe it to the crew. The lead splits it up and hands it out." : team.who === "council" ? "Ask something worth arguing about. Which database? Rewrite or repair?" : `Describe it to ${AGENT_NAME[who]}. A page, a fix, a whole app.`}
             className="block min-h-[112px] w-full resize-none bg-transparent px-5 pt-5 text-[17px] leading-relaxed outline-none placeholder:text-silk-3"
           />
           <div className="flex flex-wrap items-center gap-2 px-3 pt-1 pb-3">
-            <ProjectPicker projects={state?.projects ?? []} value={project} onPick={setProject} onError={setError} />
-            <div role="radiogroup" aria-label="Agent" className="inline-flex rounded-full bg-black/25 p-[3px] shadow-[inset_0_0_0_1px_rgb(255_255_255/0.07)]">
+            <ProjectPicker projects={state?.projects ?? []} value={project} onPick={setProject} onError={setError} machine={state?.machine} />
+            <WhoSwitch team={team} />
+            {team.who === "solo" && <div role="radiogroup" aria-label="Agent" className="inline-flex rounded-full bg-black/25 p-[3px] shadow-[inset_0_0_0_1px_rgb(255_255_255/0.07)]">
               {AGENTS.map((a) => (
                 <button key={a} type="button" role="radio" aria-checked={who === a} disabled={!!state && !state.agents[a]?.installed} onClick={() => setAgent(a)} className={cx("flex min-h-8 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-colors disabled:opacity-35", who === a ? "bg-white/[0.12] text-silk" : "text-silk-3 hover:text-silk")}>
                   <AgentLogo agent={a} className="h-3.5 w-3.5" />
                   {AGENT_SHORT[a]}
                 </button>
               ))}
-            </div>
-            <ModeSwitch value={mode} onChange={setMode} />
+            </div>}
+            {team.who === "council" ? <Rounds team={team} /> : <ModeSwitch value={mode} onChange={setMode} />}
+            {team.who === "solo" && <ModelMenu agent={who} value={chosen[who] ?? ""} lists={lists} onPick={saveModel} />}
             <button type="submit" aria-label="Start" disabled={!!busy || !project} className="ml-auto grid h-10 w-10 place-items-center rounded-full bg-[linear-gradient(180deg,#fff,#e9e4dc)] text-desk shadow-[0_6px_18px_-6px_rgb(246_211_168/0.6)] transition-transform active:scale-95 disabled:opacity-40">
               {busy === "start" ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-[18px] w-[18px]" />}
             </button>
@@ -455,10 +459,10 @@ export function Launch({ state, onOpen, initialProject, onNav, onSheet }: { stat
         {recents.length > 0 && (
           <section aria-labelledby="continue" className="flex flex-col gap-3">
             <div className="flex items-baseline gap-3 px-1">
-              <h2 id="continue" className="silk">
+              <h2 id="continue" className="text-[13px] font-medium text-silk [text-shadow:0_1px_10px_rgb(7_8_12/0.75)]">
                 Continue
               </h2>
-              <button type="button" onClick={onNav} className="ml-auto font-mono text-[10.5px] tracking-[0.14em] text-silk-3 uppercase transition-colors hover:text-silk">
+              <button type="button" onClick={onNav} className="-my-1.5 ml-auto rounded-full px-2 py-1.5 text-[13px] text-silk underline-offset-4 [text-shadow:0_1px_10px_rgb(7_8_12/0.75)] hover:underline">
                 All chats
               </button>
             </div>
@@ -521,14 +525,40 @@ export function Settings({ state, onClose }: { state: AppState | null; onClose: 
     <Sheet title="Setup" icon={<Settings2 className="h-[18px] w-[18px]" />} onClose={onClose}>
       <div className="flex flex-col gap-5">
         <section className="plate flex flex-col gap-3 rounded-[16px] p-4">
-          <ChannelCheck agent="claude" info={state?.agents.claude} />
-          <ChannelCheck agent="codex" info={state?.agents.codex} />
+          {AGENTS.map((a) => (
+            <ChannelCheck key={a} agent={a} info={state?.agents?.[a]} />
+          ))}
         </section>
+        <GithubSetup machine={state?.machine} />
         <p className="text-[13px] leading-relaxed text-silk-3">Kuvend runs the agents you already have, signed in as you, with your skills, MCP servers and hooks. It never sees your logins.</p>
         {!onPhone && <Autostart />}
         <CouncilLink />
       </div>
     </Sheet>
+  );
+}
+
+// Whether this computer is signed in to GitHub, and the way in when it isn't.
+function GithubSetup({ machine }: { machine?: string }) {
+  const [state, setState] = useState<{ signedIn: boolean; why?: string; repos?: Repo[] } | null>(null);
+  const load = () =>
+    void api<{ signedIn: boolean; why?: string; repos?: Repo[] }>("/api/github/repos")
+      .then(setState)
+      .catch(() => setState(null));
+  useEffect(load, []);
+  if (!state) return null;
+  return (
+    <section className="plate flex flex-col gap-2 rounded-[16px] p-4">
+      <h3 className="flex items-center gap-2 text-[15px]">
+        <GithubMark /> GitHub
+        {state.signedIn && (
+          <span className="ml-auto flex items-center gap-1.5 text-[12.5px] text-silk-3">
+            <Led /> signed in, {state.repos?.length ?? 0}{(state.repos?.length ?? 0) >= 100 ? "+" : ""} repos
+          </span>
+        )}
+      </h3>
+      {!state.signedIn && (state.why === "missing" ? <p className="text-[13px] text-silk-2">Install the GitHub CLI on this computer first, from cli.github.com.</p> : <div className="-mx-2.5 -mb-2.5"><GithubSignIn machine={machine} onDone={load} /></div>)}
+    </section>
   );
 }
 
@@ -559,7 +589,7 @@ export function CouncilLink() {
   const field = "min-h-10 rounded-[12px] bg-black/25 px-3 font-mono text-[12.5px] outline-none shadow-[inset_0_0_0_1px_rgb(255_255_255/0.07)] placeholder:font-sans placeholder:text-silk-3 focus:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.2)]";
   return (
     <div className="flex flex-col gap-2.5 border-t border-rule pt-4">
-      <h3 className="text-[15px] font-medium">The council</h3>
+      <h3 className="text-[15px] font-medium">The Roast room</h3>
       {linked === undefined ? null : linked ? (
         <>
           <p className="flex items-center gap-1.5 text-[13px] text-silk-2">
